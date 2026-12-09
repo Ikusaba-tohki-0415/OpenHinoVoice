@@ -3,6 +3,9 @@
 //! 読み取ったことは、文字列を遅延提供（NSPasteboardItemDataProvider）にしておき、その呼び出しで知る。
 //! 型の一覧だけを見る読み手では呼ばれず、2 回目以降の読み取りは pasteboard 側の写しで済むため、
 //! 呼び出しは「最初に中身を読んだ」ことを表す。
+//! ただし呼び出しは pboard に文字列を渡したことしか表さず、入力先がそれを受け取り終えたかは分からない。
+//! すぐ戻すと、pboard が入力先へ渡す前に中身が変わり、入力先の読み取りが失敗して何も貼られないことがある。
+//! そこで、入力先のメインスレッドが貼り付けの処理を終えるのを待ってから戻す（wait_until_idle）。
 //! macOS のクリップボードには排他がないため、変更回数の確認から clearContents までのごく短い隙は残る。
 
 use crate::lock_macos::FileLock;
@@ -43,6 +46,17 @@ const KEYCODE_COMMAND: u16 = 55;
 const KEYCODE_ANSI_V: u16 = 9;
 /// UCKeyTranslate に渡す修飾キーの状態。cmdKey（0x100）を 8 ビット右へずらした値
 const COMMAND_KEY_STATE: u32 = 1;
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXUIElementCreateApplication(pid: libc::pid_t) -> *mut CFType;
+    fn AXUIElementSetMessagingTimeout(element: &CFType, seconds: f32) -> i32;
+    fn AXUIElementCopyAttributeValue(
+        element: &CFType,
+        attribute: &CFString,
+        value: *mut *mut CFType,
+    ) -> i32;
+}
 
 #[link(name = "Carbon", kind = "framework")]
 extern "C" {
@@ -465,6 +479,27 @@ fn post_to_target<E>(
     Ok(())
 }
 
+/// 入力先のメインスレッドが、いま処理しているイベントを終えるまで待つ。
+/// アクセシビリティの問い合わせは入力先のメインスレッドで答えられ、Cmd+V の処理（クリップボードの読み取りを含む）の間は答えが返らない。
+/// 答えが返るか、問い合わせが失敗すれば戻る。権限がなければすぐに失敗するので、これまでどおり読み取りの知らせだけで戻すことになる
+fn wait_until_idle(process_id: u32) {
+    let Ok(pid) = libc::pid_t::try_from(process_id) else {
+        return;
+    };
+    let Some(app) = NonNull::new(unsafe { AXUIElementCreateApplication(pid) }) else {
+        return;
+    };
+    let app: CFRetained<CFType> = unsafe { CFRetained::from_raw(app) };
+    unsafe { AXUIElementSetMessagingTimeout(&app, GIVE_UP_AFTER.as_secs_f32()) };
+    let mut value = std::ptr::null_mut();
+    let attribute = CFString::from_str("AXFocusedUIElement");
+    if unsafe { AXUIElementCopyAttributeValue(&app, &attribute, &mut value) } == 0 {
+        if let Some(value) = NonNull::new(value) {
+            drop(unsafe { CFRetained::from_raw(value) });
+        }
+    }
+}
+
 static PASTE_ACTIVE: AtomicBool = AtomicBool::new(false);
 struct ProcessLease;
 impl ProcessLease {
@@ -539,6 +574,9 @@ pub struct PasteTransaction {
     ours: Option<isize>,
     provider: Option<Retained<PasteProvider>>,
     read: Arc<AtomicBool>,
+    target: u32,
+    /// 読み取りの後、入力先のメインスレッドが手すきになったら true になる
+    settled: Option<Arc<AtomicBool>>,
     sent_at: Option<Instant>,
     deadline: Instant,
     warned: bool,
@@ -581,6 +619,8 @@ impl PasteTransaction {
             ours: published.ours,
             provider: published.provider,
             read,
+            target: target.process_id,
+            settled: None,
             sent_at: None,
             deadline: now,
             warned: false,
@@ -627,7 +667,7 @@ impl PasteTransaction {
         let pasteboard = NSPasteboard::generalPasteboard();
         let unread = self.previous.is_some()
             && self.delivery_error.is_none()
-            && !self.read.load(Ordering::Acquire)
+            && !self.read_finished()
             && self.still_ours(&pasteboard);
         let Some(sent) = self.sent_at.filter(|_| unread) else {
             return RestoreProgress::Finished(self.restore_inner());
@@ -648,6 +688,30 @@ impl PasteTransaction {
                 "入力先が貼り付けを読み取らなかったため、元のクリップボードに戻しました。認識した文はトレイからコピーできます".into(),
             ))),
         }
+    }
+
+    /// 入力先が読み取り、その貼り付けの処理を終えたか。終わるのを待つ間は別のスレッドで待ち、終わったら待ちループを起こす
+    fn read_finished(&mut self) -> bool {
+        if !self.read.load(Ordering::Acquire) {
+            return false;
+        }
+        let target = self.target;
+        let settled = self.settled.get_or_insert_with(|| {
+            let settled = Arc::new(AtomicBool::new(false));
+            let done = Arc::clone(&settled);
+            let waiter = std::thread::Builder::new()
+                .name("paste-target-idle".into())
+                .spawn(move || {
+                    wait_until_idle(target);
+                    done.store(true, Ordering::Release);
+                    crate::hook::wake_resident();
+                });
+            if waiter.is_err() {
+                settled.store(true, Ordering::Release);
+            }
+            settled
+        });
+        settled.load(Ordering::Acquire)
     }
 
     fn still_ours(&self, pasteboard: &NSPasteboard) -> bool {
