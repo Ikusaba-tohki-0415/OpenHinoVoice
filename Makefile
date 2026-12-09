@@ -31,3 +31,9 @@ e2e: $(PIPELINE_WAV)
 	@for probe in $(E2E_PROBES); do target/debug/examples/$$probe || exit $$?; done
 	@for probe in $(E2E_RELEASE_PROBES); do target/release/examples/$$probe || exit $$?; done
 	target/release/examples/$(E2E_CORE_PROBE) $(PIPELINE_WAV)
+
+# release ビルドを target/OpenHinoVoice.app に包み、ビルド機の自己署名の証明書で署名する（ADR 0004）。
+# 証明書がなければ、作り方を出して失敗する
+.PHONY: app
+app:
+	CARGO="$(CARGO)" scripts/mac/make-app.sh
