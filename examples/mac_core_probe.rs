@@ -35,7 +35,7 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod probe {
-    use super::clipboard::{holds_marker, marker_items, save_clipboard, write_clipboard, Items};
+    use super::clipboard::{self, holds_marker, marker_items, save_clipboard, write_clipboard};
     use super::format_stub::FormatStub;
     use super::support::{self, fail};
     use super::textedit::{applescript_string, frontmost_is_textedit, osascript, textedit_pid};
@@ -545,6 +545,7 @@ mod probe {
         let wav_path = std::env::args().nth(1).unwrap_or_else(|| {
             fail("録音の代わりに渡す WAV を引数に渡してください。make e2e で流せます")
         });
+        clipboard::recover_stale();
         support::require_event_permissions();
         support::refuse_unless_unlocked();
         let app = NSApplication::sharedApplication(mtm);
@@ -564,7 +565,7 @@ mod probe {
             .unwrap_or_else(|| fail("HOME がありません"));
 
         let pasteboard = NSPasteboard::generalPasteboard();
-        let original: Items = save_clipboard(&pasteboard).unwrap_or_else(|e| {
+        let original = save_clipboard(&pasteboard).unwrap_or_else(|e| {
             fail(format!(
                 "元のクリップボードを全部は写せないため、触らずに終了します: {e}"
             ))
@@ -632,12 +633,15 @@ mod probe {
         let marker = last_marker.lock().unwrap().clone();
         match marker {
             Some(marker) if holds_marker(&pasteboard, &marker) => {
-                write_clipboard(&pasteboard, &original);
+                original.restore(&pasteboard);
             }
-            Some(_) => eprintln!(
-                "実行中にクリップボードが別にコピーされたため、元のクリップボードには戻さず、新しい内容を残します"
-            ),
-            None => {}
+            Some(_) => {
+                original.forget();
+                eprintln!(
+                    "実行中にクリップボードが別にコピーされたため、元のクリップボードには戻さず、新しい内容を残します"
+                );
+            }
+            None => original.forget(),
         }
         let _ = std::fs::remove_dir_all(&dir);
 

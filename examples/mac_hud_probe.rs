@@ -7,6 +7,10 @@
 //!   cargo run --example mac_hud_probe [-- --screenshots <dir>]
 
 #[cfg(target_os = "macos")]
+#[path = "mac_probe_support/clipboard.rs"]
+#[allow(dead_code)]
+mod clipboard;
+#[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 #[allow(dead_code)]
 mod support;
@@ -666,6 +670,7 @@ mod probe {
         let mtm =
             MainThreadMarker::new().unwrap_or_else(|| fail("メインスレッドで実行してください"));
         let app = support::shared_app(mtm);
+        super::clipboard::recover_stale();
         let mut args = std::env::args().skip(1);
         let mut screenshots = None;
         while let Some(arg) = args.next() {
