@@ -543,10 +543,12 @@ mod probe {
             }) {
                 return Err(format!("{appearance}: hide の後も HUD が消えません"));
             }
-            if on_screen_windows()
-                .iter()
-                .any(|window| window.number == window_number)
-            {
+            // orderOut の後、窓が CGWindowList から消えるのは少し遅れる
+            if !wait_for(app, Duration::from_secs(2), || {
+                !on_screen_windows()
+                    .iter()
+                    .any(|window| window.number == window_number)
+            }) {
                 return Err(format!(
                     "{appearance}: hide の後も HUD の窓が CGWindowList に残っています"
                 ));
@@ -703,6 +705,8 @@ mod probe {
         let dir =
             std::env::temp_dir().join(format!("openhinovoice-hud-probe-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(e));
+        // TextEdit は書類の場所を /var でなく /private/var で返すので、実際の場所で探す
+        let dir = std::fs::canonicalize(&dir).unwrap_or_else(|e| fail(e));
         let document = dir.join("probe.txt");
         std::fs::write(&document, format!("{}\n{LAST_LINE}", "x".repeat(600)))
             .unwrap_or_else(|e| fail(e));
