@@ -21,9 +21,6 @@ mod clipboard;
 #[path = "mac_probe_support/format_stub.rs"]
 mod format_stub;
 #[cfg(target_os = "macos")]
-#[path = "mac_probe_support/status_menu.rs"]
-mod status_menu;
-#[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 #[allow(dead_code)]
 mod support;
@@ -45,7 +42,7 @@ mod probe {
     use super::format_stub::FormatStub;
     use super::support::{self, fail};
     use super::textedit::{applescript_string, frontmost_is_textedit, osascript, textedit_pid};
-    use super::{ax, status_menu, textedit::TEXTEDIT};
+    use super::{ax, textedit::TEXTEDIT};
     use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
     use objc2::MainThreadMarker;
@@ -80,6 +77,8 @@ mod probe {
     const IDLE_SPAN: Duration = Duration::from_secs(60);
     const IDLE_CPU_LIMIT: f64 = 0.2;
     const QUIT_LIMIT: Duration = Duration::from_secs(2);
+    /// AppKit の NSPopUpMenuWindowLevel。開いたメニューの窓はこの階層に出る
+    const MENU_LAYER: isize = 101;
     /// TextEdit の本文と画面の窓は知らせが来ないので、この間隔で読み直す
     const POLL: Duration = Duration::from_millis(2);
 
@@ -182,12 +181,12 @@ mod probe {
         fn wait_menu(&self, label: &str, shown: bool) -> Result<(), String> {
             let pid = std::process::id();
             self.wait(label, Duration::from_secs(5), || {
-                Ok((on_screen(pid, status_menu::MENU_LAYER) == shown).then_some(()))
+                Ok((on_screen(pid, MENU_LAYER) == shown).then_some(()))
             })
         }
 
         fn open_menu(&self, label: &str) -> Result<(), String> {
-            status_menu::open(std::process::id()).map_err(|e| format!("{label}: {e}"))?;
+            status_menu(std::process::id(), &["open"]).map_err(|e| format!("{label}: {e}"))?;
             self.wait_menu(&format!("{label}: 常駐アイコンのメニューが開くこと"), true)
         }
 
@@ -195,7 +194,10 @@ mod probe {
         fn fn_while_menu_open(&mut self) -> Result<Duration, String> {
             let marker = self.set_marker("menu");
             self.open_menu("(5)")?;
-            let titles = status_menu::titles(std::process::id())?;
+            let titles: Vec<String> = status_menu(std::process::id(), &["titles"])?
+                .lines()
+                .map(str::to_string)
+                .collect();
             if titles != ["設定…", "終了"] {
                 return Err(format!("(5) メニューの項目が {titles:?} です"));
             }
@@ -241,7 +243,7 @@ mod probe {
         fn settings_from_menu(&self) -> Result<Duration, String> {
             self.open_menu("(6)")?;
             let started = Instant::now();
-            status_menu::choose(std::process::id(), "設定…")?;
+            status_menu(std::process::id(), &["choose", "設定…"])?;
             let child = self.wait(
                 "(6) 設定画面のプロセス",
                 Duration::from_secs(10),
@@ -263,7 +265,7 @@ mod probe {
         fn quit_from_menu(&self) -> Result<Duration, String> {
             self.open_menu("(7)")?;
             let started = Instant::now();
-            status_menu::choose(std::process::id(), "終了")?;
+            status_menu(std::process::id(), &["choose", "終了"])?;
             while !self.stopped.load(Ordering::SeqCst) {
                 if started.elapsed() > QUIT_LIMIT {
                     return Err(format!(
@@ -556,6 +558,25 @@ mod probe {
             })
     }
 
+    /// 常駐アイコンのメニューを、別のプロセス（mac_status_menu）から操作する。自分のプロセスのメニューを
+    /// アクセシビリティ API で押すと、AppKit のメニューの処理がこの操作のスレッドで走り、メインスレッドの外で落ちる
+    fn status_menu(pid: u32, args: &[&str]) -> Result<String, String> {
+        let helper = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.join("mac_status_menu")))
+            .filter(|path| path.is_file())
+            .ok_or("mac_status_menu が例と同じ場所にありません。make e2e で作ってください")?;
+        let output = Command::new(helper)
+            .arg(pid.to_string())
+            .args(args)
+            .output()
+            .map_err(|e| format!("mac_status_menu を起動できません: {e}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+
     /// 「設定…」で起動した子（この例を --settings で起動したもの）の pid
     fn settings_child() -> Option<u32> {
         let output = Command::new("/usr/bin/pgrep")
@@ -610,14 +631,14 @@ mod probe {
                 Duration::from_secs(10),
                 &|| on_screen(pid, NSStatusWindowLevel),
             )?;
-            status_menu::open(pid).map_err(|e| format!("(8) {e}"))?;
+            status_menu(pid, &["open"]).map_err(|e| format!("(8) {e}"))?;
             until_exit(
                 "常駐アイコンのメニュー",
                 Duration::from_secs(5),
-                &|| on_screen(pid, status_menu::MENU_LAYER),
+                &|| on_screen(pid, MENU_LAYER),
             )?;
             let started = Instant::now();
-            status_menu::choose(pid, "終了").map_err(|e| format!("(8) {e}"))?;
+            status_menu(pid, &["choose", "終了"]).map_err(|e| format!("(8) {e}"))?;
             while !child_exited(pid) {
                 if started.elapsed() > QUIT_LIMIT {
                     return Err(format!(

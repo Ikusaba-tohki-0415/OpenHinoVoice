@@ -1,11 +1,8 @@
 //! 常駐アイコン（NSStatusItem）のメニューを、アクセシビリティ API で開いて項目を押す。アクセシビリティの権限が要る。
-//! メニューが開いているかは、呼び出し側が CGWindowList で NSPopUpMenuWindowLevel の窓を見て確かめる
+//! 常駐アプリとは別のプロセス（mac_status_menu）から使う。メニューが開いているかは、呼び出し側が CGWindowList で確かめる
 
 use super::ax::{application, attribute};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType, Type};
-
-/// AppKit の NSPopUpMenuWindowLevel。開いたメニューの窓はこの階層に出る
-pub const MENU_LAYER: isize = 101;
 /// 押した先のアプリがメニューの追跡に入ると応答が遅れるので、待たずに戻る。押せたかは窓で確かめる
 const MESSAGING_TIMEOUT_SECONDS: f32 = 1.0;
 const AX_ERROR_CANNOT_COMPLETE: i32 = -25204;
