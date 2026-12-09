@@ -1,0 +1,4 @@
+[tools]
+rust = "1.100.1"
+go = "1.27.4"
+"go:github.com/tailscale/tailcat/cmd/tailcat" = "0.8.0"
