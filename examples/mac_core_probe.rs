@@ -186,6 +186,7 @@ mod probe {
                 .into_iter()
                 .filter(|request| request.path == "/v1/chat/completions")
                 .map(|request| request.body)
+                .filter(|body| !is_prewarm(body))
                 .collect()
         }
 
@@ -377,6 +378,14 @@ mod probe {
         huds: Vec<Duration>,
         pastes: Vec<Duration>,
         idle_cpu: f64,
+    }
+
+    /// 本家の format::prewarm が、ローカルの接続先に録音の開始時に送る、モデルを読み込ませるだけの依頼か
+    fn is_prewarm(body: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(body).is_ok_and(|body| {
+            body["max_tokens"] == 1
+                && body["messages"] == serde_json::json!([{ "role": "user", "content": "hi" }])
+        })
     }
 
     fn user_message(body: &str) -> Result<String, String> {
