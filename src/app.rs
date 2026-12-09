@@ -2520,6 +2520,10 @@ pub mod replay {
 }
 
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if crate::doctor_macos::run_if_requested() {
+        return;
+    }
     let settings_mode = std::env::args().any(|a| a == "--settings");
     // 二重に起動するとキーの横取りが重なるので、2 つ目は何もせずに終わる。設定ウィンドウも 1 つだけ開く
     #[cfg(target_os = "macos")]

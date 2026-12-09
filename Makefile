@@ -42,3 +42,20 @@ app:
 .PHONY: doctor
 doctor:
 	@scripts/mac/doctor.sh $(ROLE)
+
+# make app が作った .app を zip にし、tailcat で利用機へ配信する（ビルド機）。初めてのときだけアドレスを出す
+.PHONY: serve-app
+serve-app:
+	scripts/mac/serve-app.sh
+
+# ビルド機が配信している .app を取り、確かめてから ~/Applications に入れ替えて起動し直す（利用機）
+.PHONY: fetch-from-mini
+fetch-from-mini:
+	scripts/mac/fetch-from-mini.sh
+
+# 一時ディレクトリに自分で配信し、壊れた zip や合わない署名を fetch-from-mini が拒み、古い .app が残ることを確かめる。
+# 署名の証明書が使えれば、入れ替えを 2 回流して同じ結果になることも確かめる。~/Applications には触らない
+.PHONY: test-fetch
+test-fetch:
+	$(CARGO) build --release --bin openhinovoice
+	scripts/mac/test-fetch-from-mini.sh

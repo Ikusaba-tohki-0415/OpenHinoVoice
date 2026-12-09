@@ -105,8 +105,7 @@ check_kyoko() {
 
 # 本家にもあるファイルへの変更行数。Cargo.lock は取り込みのたびに作り直せるので数えない
 check_upstream_diff() {
-	local repo base lines
-	repo=$(cd "$(dirname "$0")/../.." && pwd)
+	local base lines
 	if ! base=$(git -C "$repo" merge-base origin/main HEAD 2>/dev/null); then
 		ng "本家との差分" "origin/main がない" "git fetch origin main"
 		return
@@ -128,13 +127,95 @@ check_upstream_diff() {
 	fi
 }
 
+check_signing_cert() {
+	local message
+	if message=$("$repo/scripts/mac/create-signing-cert.sh" --check 2>&1); then
+		ok "署名の証明書" "make app が使える（SHA-1 ${message:0:12}）"
+	else
+		ng "署名の証明書" "make app で署名できない" "$message"
+	fi
+}
+
+check_app() {
+	local requirement
+	if [[ ! -d $app ]]; then
+		ng "アプリ" "$app がない" "make fetch-from-mini"
+		return 1
+	fi
+	requirement=$(codesign -d -r- "$app" 2>&1 | grep -E '^(# )?designated')
+	if codesign --verify --strict "$app" 2>/dev/null && [[ $requirement == *'certificate leaf = H"'* ]]; then
+		ok "署名" "ビルド機の証明書で署名されている"
+	else
+		ng "署名" "証明書による署名ではない（${requirement:-要件なし}）" "make fetch-from-mini"
+	fi
+	if xattr -p com.apple.quarantine "$app" >/dev/null 2>&1; then
+		ng "隔離の印" "ついている" "make fetch-from-mini"
+	else
+		ok "隔離の印" "ついていない"
+	fi
+}
+
+# ターミナルから実行ファイルを起こすとターミナルの権限が返るので、open でアプリとして起こす
+check_permissions() {
+	local dir report deadline=$((SECONDS + 20)) settings='システム設定の「プライバシーとセキュリティ」'
+	dir=$(mktemp -d)
+	report=$dir/doctor.json
+	# open -W はすぐ終わるプロセスを待てないことがあるので、結果のファイルができるのを待つ
+	open -n "$app" --args --doctor "$report"
+	until [[ -s $report ]] || ((SECONDS >= deadline)); do
+		sleep 0.1
+	done
+	if [[ ! -s $report ]]; then
+		ng "アプリの権限" "--doctor で起こしたアプリが 20 秒以内に結果を書かなかった" "open -n $app --args --doctor /tmp/ohv.json を手で流し、エラーを読む"
+		rm -rf "$dir"
+		return
+	fi
+	if jq -e '.accessibility' "$report" >/dev/null; then
+		ok "アクセシビリティ" "許可されている"
+	else
+		ng "アクセシビリティ" "許可されていない" "${settings}の「アクセシビリティ」で OpenHinoVoice をオンにする"
+	fi
+	case $(jq -r '.microphone' "$report") in
+		authorized) ok "マイク" "許可されている" ;;
+		not_determined) ng "マイク" "まだ聞かれていない" "アプリで一度録音を始め、出た確認で許可する" ;;
+		*) ng "マイク" "許可されていない" "${settings}の「マイク」で OpenHinoVoice をオンにする" ;;
+	esac
+	# 要るかは最初のビルドで確かめる（docs/mac-port.md の 4 章）。それまでは合否に入れない
+	printf -- '--  入力監視: %s（合否に入れない）\n' "$(jq -r 'if .input_monitoring then "許可されている" else "許可されていない" end' "$report")"
+	rm -rf "$dir"
+}
+
+check_mini() {
+	local tailcat
+	if [[ ! -f $address_file ]]; then
+		ng "ビルド機への接続" "$address_file がない" "ビルド機で make serve-app を流し、出た手順でアドレスを置く"
+		return
+	fi
+	if ! tailcat=$(cd "$repo" && mise which tailcat 2>/dev/null); then
+		ng "ビルド機への接続" "tailcat がない" "mise install"
+		return
+	fi
+	if "$tailcat" ping --timeout 5s "$(awk 'NF { print $1; exit }' "$address_file")" >/dev/null 2>&1; then
+		ok "ビルド機への接続" "tailcat で届く"
+	else
+		ng "ビルド機への接続" "tailcat で 5 秒以内に届かない" "ビルド機で make serve-app を流す"
+	fi
+}
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+app=${OHV_INSTALL_DIR:-$HOME/Applications}/OpenHinoVoice.app
+address_file=${OHV_MINI_ADDRESS_FILE:-$HOME/.config/openhinovoice/mini-tailcat-address}
 speech=$(find_speech)
 check_speech
 check_model
 check_typeless
 if [[ $role == build ]]; then
+	check_signing_cert
 	check_kyoko
 	check_upstream_diff
+else
+	check_app && check_permissions
+	check_mini
 fi
 
 exit "$failed"

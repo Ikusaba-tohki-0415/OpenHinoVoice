@@ -7,7 +7,6 @@ cargo=${CARGO:-mise exec -- cargo}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 app="$root/target/OpenHinoVoice.app"
 
-# P2 の make doctor が mac に入ったら、この確認を doctor にも移す
 identity=$("$root/scripts/mac/create-signing-cert.sh" --check)
 
 plutil -lint "$root/macos/Info.plist"

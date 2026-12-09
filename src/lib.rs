@@ -18,6 +18,8 @@ mod chatgpt_macos;
 pub mod config;
 pub mod context;
 #[cfg(target_os = "macos")]
+mod doctor_macos;
+#[cfg(target_os = "macos")]
 mod event_loop_macos;
 pub mod feedback;
 pub mod format;
