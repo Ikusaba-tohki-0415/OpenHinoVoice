@@ -228,8 +228,7 @@ unsafe extern "C-unwind" fn tap_callback(
     let event = unsafe { event.as_ref() };
     match event_type {
         CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
-            // 止まっていた間の Fn の離しは届かないので、押されたままとはみなさない
-            GESTURE.set(FnGesture::Released);
+            forget_held_keys();
             if let Some(tap) = unsafe { TAP.load(Ordering::Acquire).as_ref() } {
                 CGEvent::tap_enable(tap, true);
             }
@@ -269,6 +268,14 @@ unsafe extern "C-unwind" fn tap_callback(
             }
         }
         _ => pass,
+    }
+}
+
+/// タップが止まっていた間の離しは届かないので、Fn も Enter も Esc も押されたままとはみなさない
+fn forget_held_keys() {
+    GESTURE.set(FnGesture::Released);
+    for flag in [&ENTER_HELD, &ENTER_CAPTURED, &ESC_HELD, &ESC_CAPTURED] {
+        flag.store(false, Ordering::SeqCst);
     }
 }
 
@@ -365,6 +372,30 @@ mod tests {
     fn a_release_without_a_press_does_not_fire() {
         let mut g = FnGesture::Released;
         assert!(!g.flags_changed(KEYCODE_FUNCTION, NONE));
+    }
+
+    #[test]
+    fn a_release_missed_while_the_tap_was_off_does_not_affect_the_next_press() {
+        for (held, captured) in [(&ENTER_HELD, &ENTER_CAPTURED), (&ESC_HELD, &ESC_CAPTURED)] {
+            // 録音中に押して横取りし、離しがタップの停止中に失われた
+            assert_eq!(capture_press(held, captured, true, true), (true, true));
+            forget_held_keys();
+            assert_eq!(
+                capture_press(held, captured, true, false),
+                (false, false),
+                "待機中の次の押下はアプリへ通す"
+            );
+            assert_eq!(capture_press(held, captured, false, false), (false, false));
+
+            capture_press(held, captured, true, false);
+            forget_held_keys();
+            assert_eq!(
+                capture_press(held, captured, true, true),
+                (true, true),
+                "録音中の次の押下は新しい操作として届ける"
+            );
+            capture_press(held, captured, false, true);
+        }
     }
 
     #[test]
