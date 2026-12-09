@@ -1,6 +1,6 @@
 # CLAUDE.md: Mac 版の開発ルール
 
-このブランチ（`mac`）は、本家 OpenHinoVoice を自分用に macOS で動かすフォークです。用語は [GLOSSARY.md](GLOSSARY.md)、大きな決定は [docs/adr/](docs/adr/) にあります。
+このブランチ（`mac`）は、本家 OpenHinoVoice を自分用に macOS で動かすフォークです。用語は [GLOSSARY.md](GLOSSARY.md)、大きな決定は [docs/adr/](docs/adr/)、移植の計画は [docs/mac-port.md](docs/mac-port.md) にあります。
 
 ## AGENTS.md との関係
 
