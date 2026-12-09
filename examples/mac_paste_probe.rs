@@ -25,7 +25,9 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod probe {
-    use super::clipboard::{holds_marker, marker_items, save_clipboard, write_clipboard, Items};
+    use super::clipboard::{
+        self, holds_marker, marker_items, save_clipboard, write_clipboard, Saved,
+    };
     use super::support::{self, fail};
     use super::textedit::{
         applescript_string, frontmost_is_textedit, osascript, textedit_pid, TEXTEDIT,
@@ -44,7 +46,7 @@ mod probe {
         dir: PathBuf,
         document: PathBuf,
         launched_textedit: bool,
-        original: Items,
+        original: Saved,
         /// このプログラム（と、その中の貼り付け）が最後に書いたときの変更回数
         last_written: Cell<isize>,
     }
@@ -68,8 +70,9 @@ mod probe {
             }
             let _ = std::fs::remove_dir_all(&self.dir);
             if pasteboard.changeCount() == self.last_written.get() {
-                write_clipboard(pasteboard, &self.original);
+                self.original.restore(pasteboard);
             } else {
+                self.original.forget();
                 eprintln!(
                     "実行中にクリップボードが別にコピーされたため、元のクリップボードには戻さず、新しい内容を残します"
                 );
@@ -151,6 +154,7 @@ mod probe {
         let mtm =
             MainThreadMarker::new().unwrap_or_else(|| fail("メインスレッドで実行してください"));
         let app = support::shared_app(mtm);
+        clipboard::recover_stale();
         support::require_event_permissions();
         support::refuse_unless_unlocked();
         let pasteboard = NSPasteboard::generalPasteboard();

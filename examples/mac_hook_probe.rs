@@ -4,6 +4,10 @@
 //!   cargo run --example mac_hook_probe
 
 #[cfg(target_os = "macos")]
+#[path = "mac_probe_support/clipboard.rs"]
+#[allow(dead_code)]
+mod clipboard;
+#[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 mod support;
 
@@ -154,6 +158,7 @@ mod probe {
         let mtm =
             MainThreadMarker::new().unwrap_or_else(|| fail("メインスレッドで実行してください"));
         let app = support::shared_app(mtm);
+        super::clipboard::recover_stale();
 
         hook::wake_resident();
         let woke = support::pump_until(&app, Instant::now() + Duration::from_secs(2), |event| {
