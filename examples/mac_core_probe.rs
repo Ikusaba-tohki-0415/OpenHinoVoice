@@ -65,6 +65,7 @@ mod probe {
     const KEYCODE_FUNCTION: u16 = 63;
     const KEYCODE_RETURN: u16 = 36;
     const KEYCODE_ESCAPE: u16 = 53;
+    const KEYCODE_TAB: u16 = 48;
     /// P1 の通しテスト（mac_pipeline）と同じ、偽のサーバーが返す整形後の文
     const FORMATTED: &str = "今日は雨だったので、駅まで歩かずにバスで会社へ向かいました。";
     const RAW_RUNS: usize = 20;
@@ -188,6 +189,24 @@ mod probe {
                 .map(|request| request.body)
                 .filter(|body| !is_prewarm(body))
                 .collect()
+        }
+
+        /// Tab を送り、TextEdit の本文の末尾に入るまで待つ。常駐アプリが前面もキー入力も奪っていないことを確かめる
+        fn tab_reaches_textedit(&mut self, label: &str) -> Result<(), String> {
+            if !autoreleasepool(|_| frontmost_is_textedit()) {
+                return Err(format!(
+                    "{label}: 前面のアプリが TextEdit ではなくなりました"
+                ));
+            }
+            self.press(KEYCODE_TAB)?;
+            let want = format!("{}\t", self.expected);
+            self.wait(
+                &format!("{label}: Tab が TextEdit に入ること"),
+                Duration::from_secs(5),
+                || Ok((self.text()? == want).then_some(())),
+            )?;
+            self.expected = want;
+            Ok(())
         }
 
         /// Fn で録音を始め、keys を送り、paste が Some ならその文が本文の末尾に 1 回だけ入るまで、
@@ -323,6 +342,8 @@ mod probe {
             self.wait_hud("起動の知らせが消えること", false, Duration::from_secs(10))?;
             let second = self.second_instance()?;
             println!("ok: 2 つ目の起動は {} ms で終わった", second.as_millis());
+            self.tab_reaches_textedit("起動の後")?;
+            println!("ok: 起動の後も TextEdit が前面のままで、キー入力が TextEdit に届いた");
 
             let formatted = self.cycle("format", Keys::Enter, Some(FORMATTED))?;
             let raw = match (formatted.completions, formatted.raw) {
@@ -362,6 +383,10 @@ mod probe {
             huds.push(cancelled.hud);
             println!("ok: (3) Fn、Esc で何も貼られず HUD が消え、クリップボードが戻った");
             println!("ok: (4) どの回も、貼る前のクリップボードに戻った");
+            self.tab_reaches_textedit("録音の後")?;
+            println!(
+                "ok: 録音を繰り返した後も TextEdit が前面のままで、キー入力が TextEdit に届いた"
+            );
 
             let before = cpu_seconds()?;
             std::thread::sleep(IDLE_SPAN);
