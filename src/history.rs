@@ -1,16 +1,21 @@
 //! 復旧用の短期履歴（DPAPI 暗号化）と、利用者が opt-in した改善用の整形ログ。
 use crate::config::{self, FormatConfig};
 use crate::format::FormatError;
+#[cfg(target_os = "macos")]
+use crate::history_macos::{atomic_replace, start_of_local_day_ms, RecoveryLock};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(windows)]
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(windows)]
 use windows::Win32::Foundation::CloseHandle;
+#[cfg(windows)]
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 const MAX_HISTORY_BYTES: u64 = 16 * 1024 * 1024;
@@ -319,11 +324,13 @@ fn snapshot_from_entries(mut entries: Vec<RecoveryEntry>, today_start: u64) -> H
     }
 }
 
+#[cfg(windows)]
 fn start_of_local_day_ms() -> io::Result<u64> {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
     local_midnight_utc_ms(now, None)
 }
 
+#[cfg(windows)]
 fn local_midnight_utc_ms(
     date: windows::Win32::Foundation::SYSTEMTIME,
     timezone: Option<&windows::Win32::System::Time::TIME_ZONE_INFORMATION>,
@@ -352,6 +359,7 @@ fn local_midnight_utc_ms(
 }
 
 /// 西暦からの経過日数(1970-01-01 を 0 とする)
+#[cfg(windows)]
 fn days_from_epoch(year: u16, month: u16, day: u16) -> u64 {
     let (y, m) = if month <= 2 {
         (i64::from(year) - 1, i64::from(month) + 12)
@@ -374,6 +382,7 @@ pub fn clear_recovery() -> io::Result<()> {
 }
 
 /// 西暦からの経過日数の計算。既知の日付で確かめる
+#[cfg(windows)]
 #[cfg(test)]
 mod usage_tests {
     use super::*;
@@ -460,8 +469,10 @@ fn check_text_size(value: &str) -> io::Result<()> {
 
 /// The app and the independent settings process both access these files.
 /// A named Windows mutex serializes updates, pruning and explicit clearing.
+#[cfg(windows)]
 struct RecoveryLock(windows::Win32::Foundation::HANDLE);
 
+#[cfg(windows)]
 impl RecoveryLock {
     fn acquire() -> io::Result<Self> {
         let name =
@@ -480,6 +491,7 @@ impl RecoveryLock {
     }
 }
 
+#[cfg(windows)]
 impl Drop for RecoveryLock {
     fn drop(&mut self) {
         unsafe {
@@ -624,11 +636,13 @@ fn write_entry(path: &Path, entry: &RecoveryEntry) -> io::Result<()> {
     result
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
 }
 
+#[cfg(windows)]
 fn wide_path(path: &Path) -> Vec<u16> {
     path.as_os_str()
         .encode_wide()
@@ -636,6 +650,7 @@ fn wide_path(path: &Path) -> Vec<u16> {
         .collect()
 }
 
+#[cfg(windows)]
 fn atomic_replace(source: &Path, destination: &Path) -> io::Result<()> {
     // REPLACE_EXISTING | WRITE_THROUGH. No truncate window when updating a saved transcript.
     let moved = unsafe {

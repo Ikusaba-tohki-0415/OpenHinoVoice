@@ -1,6 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+#[path = "config_macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{config_path, find_speech_exe};
 
 pub const DEFAULT_PROMPT: &str = "あなたは日本語音声入力の清書を担当する編集者です。入力された音声認識の書き起こしを、話者の意図、意味、文体、語調を維持しながら、自然で読みやすい文章に整えてください。\n- 言い淀み、重複、言い直しを文脈に沿って整理する\n- 句読点や文の区切りを補い、文章の流れを整える\n- 音声認識による誤りを、前後の文脈に基づいて修正する\n- 固有名詞、専門用語、外国語由来の名称は、文脈と一般的な知識から適切な表記を判断する\n- 判断に十分な根拠がある箇所は修正し、不確かな箇所は元の情報をできるだけ保持する\n- 話者が伝えた情報量と意図を保ち、完成した文章の本文のみを出力する";
 
@@ -292,6 +297,7 @@ impl Config {
     }
 }
 
+#[cfg(windows)]
 pub fn config_path() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -466,6 +472,7 @@ pub fn load() -> Result<Config, String> {
 }
 
 /// speech.cpp の標準の導入先(%LOCALAPPDATA%\Programs\speech.cpp\<版>\speech.exe)から最新版を探す。なければ PATH に任せる
+#[cfg(windows)]
 pub fn find_speech_exe() -> String {
     let root = std::env::var_os("LOCALAPPDATA")
         .map(|d| PathBuf::from(d).join("Programs").join("speech.cpp"));

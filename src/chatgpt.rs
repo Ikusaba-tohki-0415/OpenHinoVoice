@@ -2,6 +2,8 @@
 //! 手順は https://developers.openai.com/siwc/token-sharing-open-source に従う。
 //! ブラウザで認可し、127.0.0.1 の受け口でコードを受け取り、トークンに換えて DPAPI で暗号化して保存する。
 
+#[cfg(target_os = "macos")]
+pub(crate) use crate::chatgpt_macos::{dpapi, open_browser, random_bytes, sha256, NamedLock};
 use crate::format::FormatError;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -617,6 +619,7 @@ fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(sha256(verifier.as_bytes()))
 }
 
+#[cfg(windows)]
 fn sha256(data: &[u8]) -> [u8; 32] {
     use windows::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
     let mut out = [0u8; 32];
@@ -625,6 +628,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+#[cfg(windows)]
 fn random_bytes(n: usize) -> Vec<u8> {
     use windows::Win32::Security::Cryptography::{
         BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
@@ -698,6 +702,7 @@ fn hex_byte(pair: &[u8]) -> Option<u8> {
     u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()
 }
 
+#[cfg(windows)]
 pub(crate) fn open_browser(url: &str) {
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -715,8 +720,10 @@ pub(crate) fn open_browser(url: &str) {
 }
 
 /// プロセスをまたいだ排他。名前付きミューテックスを取り、抜けるときに離す
+#[cfg(windows)]
 struct NamedLock(windows::Win32::Foundation::HANDLE);
 
+#[cfg(windows)]
 impl NamedLock {
     fn acquire(name: &str) -> Result<NamedLock, String> {
         use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
@@ -738,6 +745,7 @@ impl NamedLock {
     }
 }
 
+#[cfg(windows)]
 impl Drop for NamedLock {
     fn drop(&mut self) {
         unsafe {
@@ -747,6 +755,7 @@ impl Drop for NamedLock {
     }
 }
 
+#[cfg(windows)]
 pub(crate) mod dpapi {
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{

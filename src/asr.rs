@@ -1,6 +1,9 @@
+#[cfg(target_os = "macos")]
+use crate::asr_macos::CommandExt;
 use base64::Engine;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -535,7 +538,10 @@ pub fn model_fetched(speech_exe: &str, model: &str) -> Result<bool, String> {
     if path.is_file() {
         return Ok(true);
     }
-    if path.is_absolute() || model.to_ascii_lowercase().ends_with(".gguf") || model.contains('\\') {
+    if path.is_absolute()
+        || model.to_ascii_lowercase().ends_with(".gguf")
+        || model.contains(['\\', std::path::MAIN_SEPARATOR])
+    {
         return Ok(false);
     }
     let output = Command::new(speech_exe)
@@ -601,6 +607,7 @@ pub fn test_worker(lines: std::sync::mpsc::Receiver<String>, broken_stdin: bool)
             Ok(())
         }
     }
+    #[cfg(windows)]
     let child = Command::new("cmd.exe")
         .args(["/c", "exit"])
         .stdin(Stdio::null())
@@ -609,6 +616,8 @@ pub fn test_worker(lines: std::sync::mpsc::Receiver<String>, broken_stdin: bool)
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .expect("test child must spawn");
+    #[cfg(target_os = "macos")]
+    let child = crate::asr_macos::dead_child();
     let writer = if broken_stdin {
         WriterQueue::spawn(Broken)
     } else {
@@ -653,6 +662,7 @@ pub fn test_worker_with_recorder(
         }
     }
     let buffer = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    #[cfg(windows)]
     let child = Command::new("cmd.exe")
         .args(["/c", "exit"])
         .stdin(Stdio::null())
@@ -661,6 +671,8 @@ pub fn test_worker_with_recorder(
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .expect("test child must spawn");
+    #[cfg(target_os = "macos")]
+    let child = crate::asr_macos::dead_child();
     let worker = Worker {
         child,
         writer: WriterQueue::spawn(Recording {
@@ -998,6 +1010,8 @@ fn send_and_await(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    use crate::asr_macos::dead_child;
     use std::sync::mpsc::Sender;
 
     #[test]
@@ -1256,6 +1270,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn shutdown_kills_a_child_that_never_reads_its_pipe() {
         // One process, no model or microphone. It deliberately keeps stdin
         // open without reading for much longer than our allowed shutdown.
@@ -1501,6 +1516,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn a_stop_request_terminates_before_cleanup_is_scheduled() {
         let mut child = Command::new("cmd.exe")
             .args(["/D", "/C", "set /p wait="])
@@ -1538,6 +1554,7 @@ mod tests {
     }
 
     /// shutdown と構造のテスト用に使う、すぐ終わる子プロセス
+    #[cfg(windows)]
     fn dead_child() -> Child {
         Command::new("cmd.exe")
             .args(["/c", "exit"])
