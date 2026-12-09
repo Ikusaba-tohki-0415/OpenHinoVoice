@@ -70,6 +70,9 @@ ring = "0.17"
 security-framework = "2"
 security-framework-sys = "2"
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSDate", "NSRunLoop"] }
+
 [profile.release]
 opt-level = 2
 # exe を小さく保つ。挙動は変えない
