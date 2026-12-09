@@ -2543,8 +2543,6 @@ pub fn run() {
         }
         handle
     };
-    #[cfg(target_os = "macos")]
-    crate::event_loop_macos::prepare();
     // 高解像度の画面で表示がぼやけないよう、モニターごとの拡大率を自分で扱う
     #[cfg(windows)]
     unsafe {
@@ -2555,6 +2553,8 @@ pub fn run() {
         settings::run();
         return;
     }
+    #[cfg(target_os = "macos")]
+    crate::event_loop_macos::prepare();
     startup::migrate_legacy();
     let cfg = match config::load() {
         Ok(c) => c,

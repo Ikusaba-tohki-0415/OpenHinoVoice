@@ -1,7 +1,12 @@
 //! トレイの「設定」から別プロセスで開く管理画面。保存すると常駐側が設定ファイルの変化に気づいて読み直す
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg_attr(target_os = "macos", path = "settings/preview_macos.rs")]
 mod preview;
+#[cfg_attr(target_os = "macos", path = "settings/setup_macos.rs")]
 mod setup;
+#[cfg_attr(target_os = "macos", path = "settings/test_capture_macos.rs")]
 mod test_capture;
 
 use crate::asr;
@@ -16,9 +21,13 @@ use crate::history;
 use crate::paste;
 use crate::startup;
 use eframe::egui::{self, Color32, RichText};
+#[cfg(target_os = "macos")]
+use macos::{settings_clipboard_owner, JAPANESE_FONTS};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::HWND;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 const HINOMARU_RED: Color32 = Color32::from_rgb(188, 0, 45);
@@ -45,6 +54,8 @@ pub fn run() {
     }
     let options = eframe::NativeOptions {
         viewport,
+        #[cfg(target_os = "macos")]
+        event_loop_builder: Some(macos::event_loop_builder()),
         ..Default::default()
     };
     if let Err(e) = eframe::run_native(
@@ -101,12 +112,15 @@ fn test_page(name: &str) -> Option<Page> {
     }
 }
 
+#[cfg(windows)]
+const JAPANESE_FONTS: [&str; 2] = [
+    r"C:\Windows\Fonts\YuGothM.ttc",
+    r"C:\Windows\Fonts\meiryo.ttc",
+];
+
 fn use_japanese_font(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
-    for path in [
-        r"C:\Windows\Fonts\YuGothM.ttc",
-        r"C:\Windows\Fonts\meiryo.ttc",
-    ] {
+    for path in JAPANESE_FONTS {
         if let Ok(bytes) = std::fs::read(path) {
             fonts
                 .font_data
@@ -168,12 +182,14 @@ fn take<T>(job: &mut Option<Job<T>>) -> Option<T> {
 
 /// 設定画面上のボタンからのみ呼ぶ。実在する自プロセスのウィンドウを
 /// clipboard owner に渡す（HWND::default() では SetClipboardData が失敗する）。
+#[cfg(windows)]
 fn settings_clipboard_owner() -> Result<HWND, String> {
     let window = unsafe { GetForegroundWindow() };
     check_settings_clipboard_owner(window)?;
     Ok(window)
 }
 
+#[cfg(windows)]
 fn check_settings_clipboard_owner(window: HWND) -> Result<(), String> {
     if window.0.is_null() {
         return Err("設定ウィンドウを取得できません".into());
@@ -188,6 +204,7 @@ fn check_settings_clipboard_owner(window: HWND) -> Result<(), String> {
 
 /// 3秒の待機は別スレッド、実際の貼り付けは設定画面のUIスレッド(STA)で行う。
 /// OLEクリップボードの参照を一時ワーカースレッドに残さないため。
+#[cfg(windows)]
 fn repaste_after_switch(text: &str, owner: HWND) -> Result<paste::PasteTransaction, String> {
     // 待機中に設定ウィンドウが閉じられていたら、安全に中断する。
     check_settings_clipboard_owner(owner)?;
@@ -775,6 +792,8 @@ impl eframe::App for Settings {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "macos")]
+        macos::note_first_frame();
         let hidden = ui
             .ctx()
             .input(|input| input.viewport().visible() == Some(false));
@@ -885,6 +904,7 @@ impl eframe::App for Settings {
                 file.text
             }));
         }
+        #[cfg(windows)]
         if let Some((text, owner)) = take(&mut self.history_paste_job) {
             let owner = HWND(owner as *mut std::ffi::c_void);
             match repaste_after_switch(&text, owner) {
@@ -1113,7 +1133,11 @@ impl Settings {
         ui.strong("3. 話して入力する");
         ui.label(format!(
             "{} で録音開始 → 話す → Enter で確定",
-            self.cfg.hotkey
+            if cfg!(target_os = "macos") {
+                "Fn"
+            } else {
+                &self.cfg.hotkey
+            }
         ));
         hint(
             ui,
@@ -1136,6 +1160,14 @@ impl Settings {
     }
 
     fn model_controls(&mut self, ui: &mut egui::Ui) {
+        if cfg!(target_os = "macos") {
+            ui.label(format!("認識モデル: {}", self.cfg.model));
+            hint(
+                ui,
+                &format!("`speech pull {}` で取ってください", self.cfg.model),
+            );
+            return;
+        }
         let exe_ready = !Self::needs_setup(&self.cfg);
         if exe_ready
             && self.model_job.is_none()
@@ -1387,6 +1419,10 @@ impl Settings {
         grid(ui, "input", |ui| {
             ui.label("録音開始キー");
             ui.vertical(|ui| {
+                if cfg!(target_os = "macos") {
+                    ui.label("Fn（変更できません）");
+                    return;
+                }
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut self.cfg.hotkey)
                         .id(egui::Id::unique("recording_hotkey"))
@@ -1453,9 +1489,12 @@ impl Settings {
             });
             ui.end_row();
 
-            ui.label("自動起動");
-            ui.checkbox(&mut self.startup, "Windows にサインインしたときに起動する");
-            ui.end_row();
+            #[cfg(windows)]
+            {
+                ui.label("自動起動");
+                ui.checkbox(&mut self.startup, "Windows にサインインしたときに起動する");
+                ui.end_row();
+            }
         });
     }
 
@@ -1493,13 +1532,14 @@ impl Settings {
         let mut requested = None;
         let mut toggle = false;
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .button(if self.preview.running() {
-                    "プレビューを停止"
-                } else {
-                    "試す"
-                })
-                .clicked()
+            if cfg!(windows)
+                && ui
+                    .button(if self.preview.running() {
+                        "プレビューを停止"
+                    } else {
+                        "試す"
+                    })
+                    .clicked()
             {
                 if self.preview.running() {
                     self.preview.stop();
@@ -1585,12 +1625,13 @@ impl Settings {
                             SoundEvent::Cancel => &mut self.cfg.sound_events.cancel,
                         };
                         ui.add_sized([140.0, 24.0], egui::Checkbox::new(enabled, event.label()));
-                        if ui
-                            .add_enabled(
-                                can_play,
-                                egui::Button::new(format!("{}を試聴", event.label())),
-                            )
-                            .clicked()
+                        if cfg!(windows)
+                            && ui
+                                .add_enabled(
+                                    can_play,
+                                    egui::Button::new(format!("{}を試聴", event.label())),
+                                )
+                                .clicked()
                         {
                             requested = Some(event);
                         }
@@ -2443,6 +2484,7 @@ impl Settings {
                             },
                         );
                     }
+                    #[cfg(windows)]
                     if ui
                         .add_enabled(
                             self.history_paste_job.is_none() && self.paste_transaction.is_none(),
@@ -2525,7 +2567,9 @@ impl Settings {
 #[cfg(test)]
 mod clipboard_tests {
     use super::*;
+    #[cfg(windows)]
     use windows::core::w;
+    #[cfg(windows)]
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
     };
@@ -2742,6 +2786,7 @@ mod clipboard_tests {
         assert!(!Settings::needs_setup(&cfg));
     }
 
+    #[cfg(windows)]
     #[test]
     fn clipboard_owner_requires_a_live_window_in_this_process() {
         assert!(check_settings_clipboard_owner(HWND::default()).is_err());

@@ -37,9 +37,8 @@ pub mod paste;
 pub(crate) mod provider;
 pub(crate) mod recovery;
 pub mod segment;
-#[cfg_attr(target_os = "macos", path = "settings_macos.rs")]
 pub(crate) mod settings;
-// 試聴の部分は、設定画面が macOS で動くまで使わない
+// 試聴の部分は、Mac 版の設定画面ではまだ使わない（ADR 0005）
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) mod sound;
 #[cfg_attr(target_os = "macos", path = "startup_macos.rs")]

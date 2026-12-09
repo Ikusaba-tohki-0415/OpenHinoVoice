@@ -1,7 +1,7 @@
 CARGO := mise exec -- cargo
 E2E_PROBES := mac_hook_probe mac_paste_probe
-# 転送の時間を配る .app と同じ最適化で測るため、release でビルドする
-E2E_RELEASE_PROBES := mac_hud_probe
+# 転送の時間と設定画面の起動の時間を配る .app と同じ最適化で測るため、release でビルドする
+E2E_RELEASE_PROBES := mac_hud_probe mac_settings_probe
 # 本物の常駐アプリを動かす通しテスト。録音に WAV の音を渡す口（mac-e2e の機能）を付けてビルドする
 E2E_CORE_PROBE := mac_core_probe
 
@@ -19,7 +19,7 @@ test: $(PIPELINE_WAV)
 $(PIPELINE_WAV): scripts/mac/make-fixture-wav.sh
 	scripts/mac/make-fixture-wav.sh $@
 
-# 合成した Fn・Enter・Esc の横取り、TextEdit への貼り付け、TextEdit の上に出した HUD を確かめ、
+# 合成した Fn・Enter・Esc の横取り、TextEdit への貼り付け、TextEdit の上に出した HUD、設定画面の窓を確かめ、
 # 最後に本物の常駐アプリで基本経路を通して照合する。speech.cpp と認識モデルが要る。
 # 実行したターミナルにアクセシビリティの権限が要る。走っている間（約 5 分）はキーボードとマウスに触らない
 e2e: $(PIPELINE_WAV)

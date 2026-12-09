@@ -30,9 +30,8 @@ pub fn blocked(message: impl std::fmt::Display) -> ! {
     std::process::exit(EXIT_BLOCKED);
 }
 
-/// 画面がロックされている間に合成キーを送ると、ロック画面の入力欄に届く
-pub fn refuse_unless_unlocked() {
-    let locked = CGSessionCopyCurrentDictionary().is_some_and(|session| {
+pub fn screen_locked() -> bool {
+    CGSessionCopyCurrentDictionary().is_some_and(|session| {
         let session: &NSDictionary<NSString, AnyObject> = unsafe {
             &*objc2_core_foundation::CFRetained::as_ptr(&session)
                 .as_ptr()
@@ -42,12 +41,16 @@ pub fn refuse_unless_unlocked() {
             .objectForKey(&NSString::from_str("CGSSessionScreenIsLocked"))
             .and_then(|value| value.downcast::<NSNumber>().ok())
             .is_some_and(|value| value.boolValue())
-    });
+    })
+}
+
+/// 画面がロックされている間に合成キーを送ると、ロック画面の入力欄に届く
+pub fn refuse_unless_unlocked() {
     let front = NSWorkspace::sharedWorkspace()
         .frontmostApplication()
         .and_then(|app| app.bundleIdentifier())
         .map(|id| id.to_string());
-    if locked || front.as_deref() == Some("com.apple.loginwindow") {
+    if screen_locked() || front.as_deref() == Some("com.apple.loginwindow") {
         blocked("画面がロックされています。ロックを解除してから実行してください");
     }
 }
