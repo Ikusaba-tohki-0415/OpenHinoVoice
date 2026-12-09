@@ -15,3 +15,8 @@ e2e:
 	fi
 	$(CARGO) build $(addprefix --example ,$(E2E_PROBES))
 	@for probe in $(E2E_PROBES); do target/debug/examples/$$probe || exit $$?; done
+
+# 動かす前提を確かめる。どちらの Mac かを ROLE=build（ビルド機）か ROLE=use（利用機）で渡す
+.PHONY: doctor
+doctor:
+	@scripts/mac/doctor.sh $(ROLE)
