@@ -63,6 +63,15 @@ pub fn hwnd() -> WindowHandle {
     WindowHandle
 }
 
+/// 本家は窓で知らせる。Mac 版はまだ .app の形で配っていないので、起動したターミナルと利用記録に書く
+pub fn show_error(message: &str) {
+    eprintln!("OpenHinoVoice: {message}");
+    crate::usage::log("error", serde_json::json!({ "message": message }));
+}
+
+/// 常駐アイコンは最初の区切りに入れない（ADR 0005）ので、外すものがない
+pub fn remove_tray() {}
+
 pub fn create() -> Result<WindowHandle, String> {
     let mtm = MainThreadMarker::new().ok_or("HUD の窓はメインスレッドで作ります")?;
     // 常駐アプリとして、Dock に出さず、前面にもならない

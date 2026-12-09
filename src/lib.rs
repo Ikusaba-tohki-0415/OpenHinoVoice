@@ -1,11 +1,11 @@
 //! 常駐アプリと検証から共有する実装。単体テストはこのライブラリで一度だけ実行する。
 
-#[cfg(windows)]
 mod app;
-#[cfg(windows)]
+#[cfg(all(target_os = "macos", feature = "mac-e2e"))]
+#[doc(hidden)]
+pub use app::core_e2e_macos;
 #[doc(hidden)]
 pub use app::replay;
-#[cfg(windows)]
 pub use app::run;
 
 pub mod asr;
@@ -17,6 +17,8 @@ pub(crate) mod chatgpt;
 mod chatgpt_macos;
 pub mod config;
 pub mod context;
+#[cfg(target_os = "macos")]
+mod event_loop_macos;
 pub mod feedback;
 pub mod format;
 pub(crate) mod history;
@@ -35,18 +37,19 @@ pub mod paste;
 pub(crate) mod provider;
 pub(crate) mod recovery;
 pub mod segment;
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "settings_macos.rs")]
 pub(crate) mod settings;
-#[cfg(windows)]
+// 試聴の部分は、設定画面が macOS で動くまで使わない
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) mod sound;
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "startup_macos.rs")]
 pub(crate) mod startup;
 pub(crate) mod state;
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "uia_macos.rs")]
 pub mod uia;
 pub(crate) mod usage;
 #[cfg(target_os = "macos")]
 pub mod window_macos;
 
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "preview_ipc_macos.rs")]
 pub(crate) mod preview_ipc;

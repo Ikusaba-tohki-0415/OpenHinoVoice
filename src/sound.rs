@@ -58,8 +58,10 @@ trait PlaybackBackend {
     fn stop(&mut self) -> bool;
 }
 
+#[cfg(windows)]
 struct WinMm;
 
+#[cfg(windows)]
 impl PlaybackBackend for WinMm {
     fn play(&mut self, pcm: &[u8]) -> bool {
         use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
@@ -76,6 +78,21 @@ impl PlaybackBackend for WinMm {
     fn stop(&mut self) -> bool {
         use windows::Win32::Media::Audio::{PlaySoundW, SND_SYNC};
         unsafe { PlaySoundW(windows::core::PCWSTR::null(), None, SND_SYNC).as_bool() }
+    }
+}
+
+/// macOS の効果音は最初の区切りに入れない（ADR 0005）。本家と同じ名前のまま、鳴らさずに再生できなかったと返す
+#[cfg(target_os = "macos")]
+struct WinMm;
+
+#[cfg(target_os = "macos")]
+impl PlaybackBackend for WinMm {
+    fn play(&mut self, _pcm: &[u8]) -> bool {
+        false
+    }
+
+    fn stop(&mut self) -> bool {
+        true
     }
 }
 

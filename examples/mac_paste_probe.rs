@@ -6,6 +6,9 @@
 //!   cargo run --example mac_paste_probe
 
 #[cfg(target_os = "macos")]
+#[path = "mac_probe_support/clipboard.rs"]
+mod clipboard;
+#[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 mod support;
 #[cfg(target_os = "macos")]
@@ -22,17 +25,13 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod probe {
+    use super::clipboard::{holds_marker, marker_items, save_clipboard, write_clipboard, Items};
     use super::support::{self, fail};
     use super::textedit::{
         applescript_string, frontmost_is_textedit, osascript, textedit_pid, TEXTEDIT,
     };
-    use objc2::rc::Retained;
-    use objc2::runtime::ProtocolObject;
     use objc2::MainThreadMarker;
-    use objc2_app_kit::{
-        NSApplication, NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting,
-    };
-    use objc2_foundation::{NSArray, NSData, NSString};
+    use objc2_app_kit::{NSApplication, NSPasteboard, NSPasteboardTypeString};
     use openhinovoice::paste::{self, PasteTransaction, RestoreProgress};
     use openhinovoice::window_macos::WindowHandle;
     use std::cell::Cell;
@@ -40,76 +39,6 @@ mod probe {
     use std::time::{Duration, Instant};
 
     const TEXT: &str = "音声入力の貼り付けを確かめます。句読点、English、絵文字😀も一度に入る";
-    const MARKER_TYPE: &str = "com.openhinovoice.e2e.marker";
-
-    type Items = Vec<Vec<(Retained<NSString>, Retained<NSData>)>>;
-
-    fn save_clipboard(pasteboard: &NSPasteboard) -> Result<Items, String> {
-        let items = pasteboard
-            .pasteboardItems()
-            .ok_or("クリップボードの項目一覧を取得できません")?;
-        items
-            .iter()
-            .map(|item| {
-                item.types()
-                    .iter()
-                    .map(|data_type| {
-                        let data = item
-                            .dataForType(&data_type)
-                            .ok_or_else(|| format!("形式 {data_type} を読み取れません"))?;
-                        Ok((data_type, data))
-                    })
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// 書いた後の変更回数を返す
-    fn write_clipboard(pasteboard: &NSPasteboard, items: &Items) -> isize {
-        let items: Vec<Retained<NSPasteboardItem>> = items
-            .iter()
-            .map(|entries| {
-                let item = NSPasteboardItem::new();
-                for (data_type, data) in entries {
-                    item.setData_forType(data, data_type);
-                }
-                item
-            })
-            .collect();
-        let objects: Vec<&ProtocolObject<dyn NSPasteboardWriting>> = items
-            .iter()
-            .map(|item| ProtocolObject::from_ref(&**item))
-            .collect();
-        pasteboard.clearContents();
-        if !objects.is_empty() {
-            pasteboard.writeObjects(&NSArray::from_slice(&objects));
-        }
-        pasteboard.changeCount()
-    }
-
-    fn holds_marker(pasteboard: &NSPasteboard, marker: &str) -> bool {
-        let text = pasteboard
-            .stringForType(unsafe { NSPasteboardTypeString })
-            .map(|s| s.to_string());
-        let data = pasteboard
-            .dataForType(&NSString::from_str(MARKER_TYPE))
-            .map(|data| data.to_vec());
-        text.as_deref() == Some(marker) && data.as_deref() == Some(marker.as_bytes())
-    }
-
-    fn marker_items(marker: &str) -> Items {
-        vec![vec![
-            (
-                NSString::from_str(&unsafe { NSPasteboardTypeString }.to_string()),
-                NSData::with_bytes(marker.as_bytes()),
-            ),
-            (
-                NSString::from_str(MARKER_TYPE),
-                NSData::with_bytes(marker.as_bytes()),
-            ),
-        ]]
-    }
-
     struct Session {
         home: PathBuf,
         dir: PathBuf,

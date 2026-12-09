@@ -51,7 +51,7 @@ mod window;
 #[cfg(target_os = "macos")]
 use window::anchor_monitor;
 #[cfg(target_os = "macos")]
-pub use window::{create, hwnd, presented, tick, Presented};
+pub use window::{create, hwnd, presented, remove_tray, show_error, tick, Presented};
 
 /// Win32 の RECT と同じ形。画面の作業領域の大きさを描画へ渡すのに使う
 #[cfg(target_os = "macos")]

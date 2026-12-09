@@ -14,11 +14,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::System::Threading::CreateMutexW;
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, TranslateMessage, MSG,
     MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT,
@@ -509,6 +513,10 @@ impl App {
     fn start_recorder(&mut self) -> Result<Recorder, String> {
         #[cfg(test)]
         if let Some(recorder) = self.fixture_recorder.take() {
+            return Ok(recorder);
+        }
+        #[cfg(all(target_os = "macos", feature = "mac-e2e"))]
+        if let Some(recorder) = core_e2e_macos::take_fixture() {
             return Ok(recorder);
         }
         Recorder::start_with_device(Some(self.cfg.microphone.as_str()))
@@ -1226,6 +1234,9 @@ impl App {
                 retire_worker(kept.worker);
             }
         }
+        #[cfg(target_os = "macos")]
+        crate::event_loop_macos::dispatch_pending();
+        #[cfg(windows)]
         unsafe {
             let mut message = MSG::default();
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -2511,6 +2522,11 @@ pub mod replay {
 pub fn run() {
     let settings_mode = std::env::args().any(|a| a == "--settings");
     // 二重に起動するとキーの横取りが重なるので、2 つ目は何もせずに終わる。設定ウィンドウも 1 つだけ開く
+    #[cfg(target_os = "macos")]
+    let Some(_single) = crate::event_loop_macos::single_instance(settings_mode) else {
+        return;
+    };
+    #[cfg(windows)]
     let _single = unsafe {
         let name = if settings_mode {
             "Local\\OpenHinoVoice.Settings"
@@ -2527,7 +2543,10 @@ pub fn run() {
         }
         handle
     };
+    #[cfg(target_os = "macos")]
+    crate::event_loop_macos::prepare();
     // 高解像度の画面で表示がぼやけないよう、モニターごとの拡大率を自分で扱う
+    #[cfg(windows)]
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -2672,6 +2691,9 @@ pub fn run() {
         // 何も表示していない待機中は、キーの通知(ウィンドウメッセージ)が来るまで
         // 寝る。設定の更新を見落とさないよう 1 秒で起きる。録音と表示の応答は
         // 従来どおり短い間隔で回す
+        #[cfg(target_os = "macos")]
+        crate::event_loop_macos::wait(app.wait_duration(Instant::now()));
+        #[cfg(windows)]
         unsafe {
             MsgWaitForMultipleObjectsEx(
                 None,
@@ -2690,7 +2712,9 @@ pub fn run() {
     crate::preview_ipc::unregister_endpoint(overlay::hwnd());
     sound::stop();
     overlay::remove_tray();
+    #[cfg(windows)]
     let _ = LPARAM(0);
+    #[cfg(windows)]
     let _ = WPARAM(0);
 }
 
@@ -3802,5 +3826,8 @@ mod flow_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod core_e2e;
+#[cfg(all(target_os = "macos", feature = "mac-e2e"))]
+#[doc(hidden)]
+pub mod core_e2e_macos;
