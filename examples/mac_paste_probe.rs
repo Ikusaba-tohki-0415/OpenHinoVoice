@@ -8,6 +8,9 @@
 #[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 mod support;
+#[cfg(target_os = "macos")]
+#[path = "mac_probe_support/textedit.rs"]
+mod textedit;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {}
@@ -20,24 +23,24 @@ fn main() {
 #[cfg(target_os = "macos")]
 mod probe {
     use super::support::{self, fail};
+    use super::textedit::{
+        applescript_string, frontmost_is_textedit, osascript, textedit_pid, TEXTEDIT,
+    };
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
     use objc2::MainThreadMarker;
     use objc2_app_kit::{
         NSApplication, NSPasteboard, NSPasteboardItem, NSPasteboardTypeString, NSPasteboardWriting,
-        NSRunningApplication, NSWorkspace,
     };
     use objc2_foundation::{NSArray, NSData, NSString};
     use openhinovoice::paste::{self, PasteTransaction, RestoreProgress};
     use openhinovoice::window_macos::WindowHandle;
     use std::cell::Cell;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     const TEXT: &str = "音声入力の貼り付けを確かめます。句読点、English、絵文字😀も一度に入る";
     const MARKER_TYPE: &str = "com.openhinovoice.e2e.marker";
-    const TEXTEDIT: &str = "com.apple.TextEdit";
 
     type Items = Vec<Vec<(Retained<NSString>, Retained<NSData>)>>;
 
@@ -105,40 +108,6 @@ mod probe {
                 NSData::with_bytes(marker.as_bytes()),
             ),
         ]]
-    }
-
-    fn osascript(script: &str, home: &Path) -> Result<String, String> {
-        let output = Command::new("/usr/bin/osascript")
-            .args(["-e", script])
-            .env("HOME", home)
-            .output()
-            .map_err(|e| format!("osascript を起動できません: {e}"))?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
-        let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-        if text.ends_with('\n') {
-            text.pop();
-        }
-        Ok(text)
-    }
-
-    fn applescript_string(path: &Path) -> String {
-        format!("{:?}", path.to_string_lossy())
-    }
-
-    fn textedit_pid() -> Option<u32> {
-        NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(TEXTEDIT))
-            .iter()
-            .next()
-            .and_then(|app| u32::try_from(app.processIdentifier()).ok())
-    }
-
-    fn frontmost_is_textedit() -> bool {
-        NSWorkspace::sharedWorkspace()
-            .frontmostApplication()
-            .and_then(|app| app.bundleIdentifier())
-            .is_some_and(|id| id.to_string() == TEXTEDIT)
     }
 
     struct Session {

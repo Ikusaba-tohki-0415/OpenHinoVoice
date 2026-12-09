@@ -1,4 +1,4 @@
-//! mac_hook_probe と mac_paste_probe が共有する前提の確認とイベント待ち。
+//! mac_hook_probe、mac_paste_probe、mac_hud_probe が共有する前提の確認とイベント待ち。
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -52,14 +52,22 @@ pub fn refuse_unless_unlocked() {
     }
 }
 
-/// 権限の状態を表示し、合成キーの送信と横取りに要るものが欠けていれば止める
-pub fn require_event_permissions() {
+/// 権限の状態を表示し、合成キーの送信と横取りに要るものがそろっているかを返す
+pub fn event_permissions() -> bool {
     let ax = unsafe { AXIsProcessTrusted() } != 0;
     let listen = CGPreflightListenEventAccess();
     let post = CGPreflightPostEventAccess();
     println!("permissions: accessibility={ax} listen_event={listen} post_event={post}");
-    if !ax || !post {
-        blocked("このプロセス（を起動したターミナル）にアクセシビリティの権限がありません");
+    ax && post
+}
+
+pub const NO_ACCESSIBILITY: &str =
+    "このプロセス（を起動したターミナル）にアクセシビリティの権限がありません";
+
+/// 合成キーの送信と横取りに要る権限が欠けていれば止める
+pub fn require_event_permissions() {
+    if !event_permissions() {
+        blocked(NO_ACCESSIBILITY);
     }
 }
 

@@ -45,6 +45,13 @@ use macos::{
     high_contrast_enabled, render_text, render_text_wrapped, system_motion_enabled, system_palette,
     uses_light_theme as windows_uses_light_theme,
 };
+#[cfg(target_os = "macos")]
+#[path = "overlay_macos.rs"]
+mod window;
+#[cfg(target_os = "macos")]
+use window::anchor_monitor;
+#[cfg(target_os = "macos")]
+pub use window::{create, hwnd, presented, tick, Presented};
 
 /// Win32 の RECT と同じ形。画面の作業領域の大きさを描画へ渡すのに使う
 #[cfg(target_os = "macos")]
@@ -578,7 +585,6 @@ pub fn remove_tray() {
 }
 
 /// 表示内容を切り替える。非表示からの表示では、いま使っているアプリのある画面の上端に出す
-#[cfg(windows)]
 pub fn show(mode: Mode) {
     set_tray_mode(Some(&mode));
     let mut o = lock();
