@@ -37,7 +37,7 @@ pub(crate) fn prepare() {
         NSApplication::sharedApplication(mtm)
             .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     }
-    // 本家は通知領域のメニューから終わる。Mac 版にはまだないので、Ctrl+C と kill で同じ終わり方をする。
+    // 本家は通知領域のメニューから終わる。Mac 版は常駐アイコンのメニューに加えて、Ctrl+C と kill でも同じ終わり方をする。
     // 終わり方が詰まったときのために、2 回目は待たずに終わる
     for signal in [libc::SIGINT, libc::SIGTERM] {
         unsafe { libc::signal(signal, request_exit as *const () as libc::sighandler_t) };

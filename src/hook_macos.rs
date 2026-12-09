@@ -107,8 +107,10 @@ impl FnGesture {
     }
 }
 
-/// 待ちループ（メインスレッドの nextEventMatchingMask）を起こす。どのスレッドから呼んでもよい
+/// 待ちループ（メインスレッドの nextEventMatchingMask）を起こす。常駐アイコンのメニューが開いていれば閉じる。
+/// どのスレッドから呼んでもよい
 pub fn wake_resident() {
+    crate::status_item_macos::close_menu();
     let app = unsafe { NSApp };
     if app.is_null() {
         return;

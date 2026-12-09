@@ -69,8 +69,9 @@ pub fn show_error(message: &str) {
     crate::usage::log("error", serde_json::json!({ "message": message }));
 }
 
-/// 常駐アイコンは最初の区切りに入れない（ADR 0005）ので、外すものがない
-pub fn remove_tray() {}
+pub fn remove_tray() {
+    crate::status_item_macos::remove();
+}
 
 pub fn create() -> Result<WindowHandle, String> {
     let mtm = MainThreadMarker::new().ok_or("HUD の窓はメインスレッドで作ります")?;
@@ -108,6 +109,7 @@ pub fn create() -> Result<WindowHandle, String> {
     view.setLayer(Some(&layer));
     view.setWantsLayer(true);
     window.setContentView(Some(&view));
+    crate::status_item_macos::install(mtm)?;
     PANEL.with(|slot| {
         *slot.borrow_mut() = Some(Panel {
             window,

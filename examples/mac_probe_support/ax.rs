@@ -15,7 +15,7 @@ extern "C" {
     ) -> i32;
 }
 
-fn attribute(element: &CFType, name: &str) -> Result<CFRetained<CFType>, String> {
+pub fn attribute(element: &CFType, name: &str) -> Result<CFRetained<CFType>, String> {
     let mut value = std::ptr::null_mut();
     let error =
         unsafe { AXUIElementCopyAttributeValue(element, &CFString::from_str(name), &mut value) };
@@ -25,10 +25,14 @@ fn attribute(element: &CFType, name: &str) -> Result<CFRetained<CFType>, String>
     Ok(unsafe { CFRetained::from_raw(value) })
 }
 
-pub fn focused_text(pid: u32) -> Result<String, String> {
+pub fn application(pid: u32) -> Result<CFRetained<CFType>, String> {
     let app = NonNull::new(unsafe { AXUIElementCreateApplication(pid as i32) })
         .ok_or("アプリのアクセシビリティの要素を作れません")?;
-    let app = unsafe { CFRetained::from_raw(app) };
+    Ok(unsafe { CFRetained::from_raw(app) })
+}
+
+pub fn focused_text(pid: u32) -> Result<String, String> {
+    let app = application(pid)?;
     let focused = attribute(&app, "AXFocusedUIElement")?;
     let value = attribute(&focused, "AXValue")?;
     value

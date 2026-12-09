@@ -4,7 +4,10 @@
 //! (1) Fn、Enter で、偽のサーバーが返した整形後の文が 1 回だけ貼られる。(2) Fn、Enter、Enter で原文が貼られる。
 //! (3) Fn、Esc で何も貼られず HUD が消える。(4) どの場合も、貼る前のクリップボードに戻る。
 //! あわせて、2 つ目の起動がすぐ終わることを確かめ、Fn から HUD が見えるまで、Enter から TextEdit に文が入るまで（生貼り）を
-//! 20 回ずつ、待機 60 秒の CPU 時間を測る。常駐アプリはメインスレッドで動かし、操作と照合は別のスレッドで行う。
+//! 20 回ずつ、待機 60 秒の CPU 時間を測る。
+//! 続けて常駐アイコンのメニューをアクセシビリティ API で開き、(5) メニューを開いたままでも Fn で録音が始まり、メニューが閉じる。
+//! (6)「設定…」で設定画面の窓が出る。(7)「終了」で 2 秒以内に待ちループを抜ける。(8) 同じ HOME で本物の実行ファイルを起動し直せ、
+//! その「終了」で 2 秒以内にプロセスが終わる、を確かめる。常駐アプリはメインスレッドで動かし、操作と照合は別のスレッドで行う。
 //! 利用者の元のクリップボードは最初に写し、最後に戻す。
 //!   cargo run --release --features mac-e2e --example mac_core_probe -- <WAV>
 
@@ -17,6 +20,9 @@ mod clipboard;
 #[cfg(target_os = "macos")]
 #[path = "mac_probe_support/format_stub.rs"]
 mod format_stub;
+#[cfg(target_os = "macos")]
+#[path = "mac_probe_support/status_menu.rs"]
+mod status_menu;
 #[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 #[allow(dead_code)]
@@ -39,7 +45,7 @@ mod probe {
     use super::format_stub::FormatStub;
     use super::support::{self, fail};
     use super::textedit::{applescript_string, frontmost_is_textedit, osascript, textedit_pid};
-    use super::{ax, textedit::TEXTEDIT};
+    use super::{ax, status_menu, textedit::TEXTEDIT};
     use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
     use objc2::MainThreadMarker;
@@ -72,6 +78,7 @@ mod probe {
     const PASTE_P95_LIMIT: Duration = Duration::from_secs(1);
     const IDLE_SPAN: Duration = Duration::from_secs(60);
     const IDLE_CPU_LIMIT: f64 = 0.2;
+    const QUIT_LIMIT: Duration = Duration::from_secs(2);
     /// TextEdit の本文と画面の窓は知らせが来ないので、この間隔で読み直す
     const POLL: Duration = Duration::from_millis(2);
 
@@ -169,6 +176,103 @@ mod probe {
             self.wait(label, timeout, || {
                 Ok((hud_on_screen() == shown).then_some(()))
             })
+        }
+
+        fn wait_menu(&self, label: &str, shown: bool) -> Result<(), String> {
+            let pid = std::process::id();
+            self.wait(label, Duration::from_secs(5), || {
+                Ok((on_screen(pid, status_menu::MENU_LAYER) == shown).then_some(()))
+            })
+        }
+
+        fn open_menu(&self, label: &str) -> Result<(), String> {
+            status_menu::open(std::process::id()).map_err(|e| format!("{label}: {e}"))?;
+            self.wait_menu(&format!("{label}: 常駐アイコンのメニューが開くこと"), true)
+        }
+
+        /// メニューを開いたまま Fn を押す。録音が始まれば、待ちループがメニューの追跡から戻っている
+        fn fn_while_menu_open(&mut self) -> Result<Duration, String> {
+            let marker = self.set_marker("menu");
+            self.open_menu("(5)")?;
+            let titles = status_menu::titles(std::process::id())?;
+            if titles != ["設定…", "終了"] {
+                return Err(format!("(5) メニューの項目が {titles:?} です"));
+            }
+            if !autoreleasepool(|_| frontmost_is_textedit()) {
+                return Err("(5) メニューを開いたら TextEdit が前面でなくなりました".into());
+            }
+            core_e2e_macos::queue_fixture(self.sample_rate, self.samples.clone());
+            let started = Instant::now();
+            self.press_fn()?;
+            self.wait_hud(
+                "(5) メニューを開いたままの Fn の後の HUD",
+                true,
+                Duration::from_secs(5),
+            )?;
+            let hud = started.elapsed();
+            self.wait_menu("(5) Fn でメニューが閉じること", false)?;
+            self.press(KEYCODE_ESCAPE)?;
+            self.wait_hud(
+                "(5) Esc の後に HUD が消えること",
+                false,
+                Duration::from_secs(3),
+            )?;
+            let text = self.text()?;
+            if text != self.expected {
+                return Err(format!(
+                    "(5) 本文が {text:?} になりました（期待 {:?}）",
+                    self.expected
+                ));
+            }
+            if !autoreleasepool(|_| holds_marker(&NSPasteboard::generalPasteboard(), &marker)) {
+                return Err("(5) クリップボードが印から変わりました".into());
+            }
+            if !autoreleasepool(|_| frontmost_is_textedit()) {
+                return Err("(5) メニューを閉じた後、TextEdit が前面ではありません".into());
+            }
+            if !self.completions().is_empty() {
+                return Err("(5) Esc で取り消したのに整形の依頼が届きました".into());
+            }
+            Ok(hud)
+        }
+
+        /// 「設定…」を押し、自分を --settings で起動した子の窓が出るまでを測る。窓を確かめたら子を終わらせる
+        fn settings_from_menu(&self) -> Result<Duration, String> {
+            self.open_menu("(6)")?;
+            let started = Instant::now();
+            status_menu::choose(std::process::id(), "設定…")?;
+            let child = self.wait(
+                "(6) 設定画面のプロセス",
+                Duration::from_secs(10),
+                || Ok(settings_child()),
+            )?;
+            self.wait("(6) 設定画面の窓", Duration::from_secs(15), || {
+                Ok(on_screen(child, 0).then_some(()))
+            })?;
+            let elapsed = started.elapsed();
+            unsafe { libc::kill(child as i32, libc::SIGTERM) };
+            // 常駐アプリが子の終わりを待って片付けると、pid が消える
+            self.wait("(6) 設定画面の終了", Duration::from_secs(5), || {
+                Ok((unsafe { libc::kill(child as i32, 0) } != 0).then_some(()))
+            })?;
+            Ok(elapsed)
+        }
+
+        /// 「終了」を押してから、メインスレッドの openhinovoice::run が戻るまで
+        fn quit_from_menu(&self) -> Result<Duration, String> {
+            self.open_menu("(7)")?;
+            let started = Instant::now();
+            status_menu::choose(std::process::id(), "終了")?;
+            while !self.stopped.load(Ordering::SeqCst) {
+                if started.elapsed() > QUIT_LIMIT {
+                    return Err(format!(
+                        "(7)「終了」を押して {} 秒たっても待ちループを抜けません",
+                        QUIT_LIMIT.as_secs()
+                    ));
+                }
+                std::thread::sleep(POLL);
+            }
+            Ok(started.elapsed())
         }
 
         fn set_marker(&self, label: &str) -> String {
@@ -284,11 +388,7 @@ mod probe {
 
         /// 1 つ目が動いている間に、本物の実行ファイルを同じ HOME で起動する
         fn second_instance(&self) -> Result<Duration, String> {
-            let binary = std::env::current_exe()
-                .ok()
-                .and_then(|exe| Some(exe.parent()?.parent()?.join("openhinovoice")))
-                .filter(|path| path.is_file())
-                .ok_or("openhinovoice の実行ファイルが例と同じ場所にありません。make e2e で作ってください")?;
+            let binary = resident_binary()?;
             let started = Instant::now();
             let mut child = Command::new(&binary)
                 .env("HOME", &self.home)
@@ -362,9 +462,27 @@ mod probe {
             println!("ok: (3) Fn、Esc で何も貼られず HUD が消え、クリップボードが戻った");
             println!("ok: (4) どの回も、貼る前のクリップボードに戻った");
 
+            let menu_hud = self.fn_while_menu_open()?;
+            println!(
+                "ok: (5) メニューを開いたままの Fn で {} ms で HUD が出てメニューが閉じ、TextEdit は前面のままだった",
+                menu_hud.as_millis()
+            );
+
             let before = cpu_seconds()?;
             std::thread::sleep(IDLE_SPAN);
             let idle_cpu = cpu_seconds()? - before;
+
+            // 設定画面が前面になり TextEdit が後ろに回るので、TextEdit を使う確かめの後に置く
+            let settings = self.settings_from_menu()?;
+            println!(
+                "ok: (6)「設定…」から {} ms で設定画面の窓が出た",
+                settings.as_millis()
+            );
+            let quit = self.quit_from_menu()?;
+            println!(
+                "ok: (7)「終了」から {} ms で待ちループを抜けた",
+                quit.as_millis()
+            );
             Ok(Report {
                 huds,
                 pastes,
@@ -393,8 +511,117 @@ mod probe {
             .ok_or_else(|| format!("整形の依頼に原文がありません: {body}"))
     }
 
-    /// このプロセスの HUD の窓（NSPanel）が画面に出ているか。窓の名前は読まないので画面収録の権限は要らない
+    fn resident_binary() -> Result<PathBuf, String> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("openhinovoice")))
+            .filter(|path| path.is_file())
+            .ok_or_else(|| {
+                "openhinovoice の実行ファイルが例と同じ場所にありません。make e2e で作ってください"
+                    .into()
+            })
+    }
+
+    /// 「設定…」で起動した子（この例を --settings で起動したもの）の pid
+    fn settings_child() -> Option<u32> {
+        let output = Command::new("/usr/bin/pgrep")
+            .args([
+                "-P",
+                &std::process::id().to_string(),
+                "-f",
+                "--",
+                "--settings",
+            ])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .next()?
+            .trim()
+            .parse()
+            .ok()
+    }
+
+    /// 終了した常駐アプリと同じ HOME で本物の実行ファイルを起動し、起動の知らせが出たら、その常駐アイコンの「終了」を押す。
+    /// 起動の知らせが出れば、二重起動を防ぐロックが外れていた。「終了」からプロセスが終わるまでを返す
+    fn restart_and_quit(home: &Path) -> Result<Duration, String> {
+        let mut child = Command::new(resident_binary()?)
+            .env("HOME", home)
+            .env_remove("OHV_TEST_NAMESPACE")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("(8) 起動し直せません: {e}"))?;
+        let pid = child.id();
+        let result = (|| {
+            let until_exit = |label: &str, timeout: Duration, check: &dyn Fn() -> bool| {
+                let deadline = Instant::now() + timeout;
+                while !check() {
+                    if child_exited(pid) {
+                        return Err(format!("(8) {label} を待つ間にプロセスが終わりました"));
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(format!(
+                            "(8) {label} が {} 秒たっても来ません",
+                            timeout.as_secs()
+                        ));
+                    }
+                    std::thread::sleep(POLL);
+                }
+                Ok(())
+            };
+            until_exit(
+                "起動の知らせ（ロックが外れていなければ、すぐ終わる）",
+                Duration::from_secs(10),
+                &|| on_screen(pid, NSStatusWindowLevel),
+            )?;
+            status_menu::open(pid).map_err(|e| format!("(8) {e}"))?;
+            until_exit(
+                "常駐アイコンのメニュー",
+                Duration::from_secs(5),
+                &|| on_screen(pid, status_menu::MENU_LAYER),
+            )?;
+            let started = Instant::now();
+            status_menu::choose(pid, "終了").map_err(|e| format!("(8) {e}"))?;
+            while !child_exited(pid) {
+                if started.elapsed() > QUIT_LIMIT {
+                    return Err(format!(
+                        "(8)「終了」を押して {} 秒たってもプロセスが終わりません",
+                        QUIT_LIMIT.as_secs()
+                    ));
+                }
+                std::thread::sleep(POLL);
+            }
+            Ok(started.elapsed())
+        })();
+        if result.is_err() {
+            let _ = child.kill();
+        }
+        let status = child.wait().map_err(|e| e.to_string())?;
+        let elapsed = result?;
+        if !status.success() {
+            return Err(format!(
+                "(8) 起動し直したプロセスが {status} で終わりました"
+            ));
+        }
+        Ok(elapsed)
+    }
+
+    /// 子が終わったか。終わった子は wait するまで pid が残るので、待たずに状態だけ見る
+    fn child_exited(pid: u32) -> bool {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let flags = libc::WEXITED | libc::WNOHANG | libc::WNOWAIT;
+        unsafe { libc::waitid(libc::P_PID, pid, &mut info, flags) == 0 && info.si_pid() != 0 }
+    }
+
+    /// このプロセスの HUD の窓（NSPanel）が画面に出ているか
     fn hud_on_screen() -> bool {
+        on_screen(std::process::id(), NSStatusWindowLevel)
+    }
+
+    /// pid の、layer の階層の窓が画面に出ているか。窓の名前は読まないので画面収録の権限は要らない
+    fn on_screen(pid: u32, layer: isize) -> bool {
         autoreleasepool(|_| {
             let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)
             else {
@@ -410,10 +637,9 @@ mod probe {
                     .and_then(|value| value.downcast::<NSNumber>().ok())
                     .map(|value| value.integerValue())
             };
-            let pid = std::process::id() as isize;
             windows.iter().any(|window| {
-                number(&window, key(unsafe { kCGWindowOwnerPID })) == Some(pid)
-                    && number(&window, key(unsafe { kCGWindowLayer })) == Some(NSStatusWindowLevel)
+                number(&window, key(unsafe { kCGWindowOwnerPID })) == Some(pid as isize)
+                    && number(&window, key(unsafe { kCGWindowLayer })) == Some(layer)
             })
         })
     }
@@ -540,6 +766,11 @@ mod probe {
     }
 
     pub fn run() {
+        // 常駐アイコンの「設定…」は自分の実行ファイルを --settings で起動する。ここではこの例が常駐アプリなので、設定画面として動く
+        if std::env::args().any(|arg| arg == "--settings") {
+            openhinovoice::run();
+            return;
+        }
         let mtm =
             MainThreadMarker::new().unwrap_or_else(|| fail("メインスレッドで実行してください"));
         let wav_path = std::env::args().nth(1).unwrap_or_else(|| {
@@ -639,9 +870,18 @@ mod probe {
             ),
             None => {}
         }
+        let restart = result.as_ref().ok().map(|_| restart_and_quit(&home));
         let _ = std::fs::remove_dir_all(&dir);
 
         let mut report = result.unwrap_or_else(|e| fail(e));
+        match restart {
+            Some(Ok(quit)) => println!(
+                "ok: (8) 同じ HOME で起動し直せ、その「終了」から {} ms でプロセスが終わった",
+                quit.as_millis()
+            ),
+            Some(Err(e)) => fail(e),
+            None => {}
+        }
         let hud_p95 = summary("hud: Fn から HUD の窓が見えるまで", &mut report.huds);
         let paste_p95 = summary(
             "paste: Enter から TextEdit に原文が入るまで",

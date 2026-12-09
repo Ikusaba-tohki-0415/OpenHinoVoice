@@ -44,6 +44,8 @@ pub(crate) mod sound;
 #[cfg_attr(target_os = "macos", path = "startup_macos.rs")]
 pub(crate) mod startup;
 pub(crate) mod state;
+#[cfg(target_os = "macos")]
+mod status_item_macos;
 #[cfg_attr(target_os = "macos", path = "uia_macos.rs")]
 pub mod uia;
 pub(crate) mod usage;

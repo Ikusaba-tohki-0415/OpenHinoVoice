@@ -20,7 +20,7 @@ $(PIPELINE_WAV): scripts/mac/make-fixture-wav.sh
 	scripts/mac/make-fixture-wav.sh $@
 
 # 合成した Fn・Enter・Esc の横取り、TextEdit への貼り付け、TextEdit の上に出した HUD、設定画面の窓を確かめ、
-# 最後に本物の常駐アプリで基本経路を通して照合する。speech.cpp と認識モデルが要る。
+# 最後に本物の常駐アプリで基本経路と常駐アイコンのメニュー（開いたままの Fn、「設定…」、「終了」と起動し直し）を通して照合する。speech.cpp と認識モデルが要る。
 # 実行したターミナルにアクセシビリティの権限が要る。走っている間（約 5 分）はキーボードとマウスに触らない
 e2e: $(PIPELINE_WAV)
 	@if pgrep -x Typeless >/dev/null; then \
