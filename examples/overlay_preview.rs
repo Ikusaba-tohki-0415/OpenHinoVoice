@@ -164,6 +164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[cfg(windows)]
 #[repr(C)]
 #[derive(Default)]
 struct ProcessMemoryCounters {
@@ -180,6 +181,7 @@ struct ProcessMemoryCounters {
     private_usage: usize,
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn K32GetProcessMemoryInfo(
@@ -194,10 +196,13 @@ struct Resources {
     private_bytes: usize,
     working_set_bytes: usize,
     cpu_ms: f64,
+    #[cfg(windows)]
     gdi: u32,
+    #[cfg(windows)]
     user: u32,
 }
 
+#[cfg(windows)]
 fn resources() -> Result<Resources, Box<dyn std::error::Error>> {
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::System::Threading::{
@@ -232,6 +237,30 @@ fn resources() -> Result<Resources, Box<dyn std::error::Error>> {
             user: GetGuiResources(process, GR_USEROBJECTS),
         })
     }
+}
+
+/// GDI と USER のハンドル数は Windows だけのもの。macOS では物理メモリの使用量と CPU 時間だけを見る
+#[cfg(target_os = "macos")]
+fn resources() -> Result<Resources, Box<dyn std::error::Error>> {
+    let mut usage: libc::rusage_info_v2 = unsafe { std::mem::zeroed() };
+    let mut cpu: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe {
+        if libc::proc_pid_rusage(
+            libc::getpid(),
+            libc::RUSAGE_INFO_V2,
+            (&mut usage as *mut libc::rusage_info_v2).cast(),
+        ) != 0
+            || libc::getrusage(libc::RUSAGE_SELF, &mut cpu) != 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+    }
+    let ms = |time: libc::timeval| time.tv_sec as f64 * 1000.0 + time.tv_usec as f64 / 1000.0;
+    Ok(Resources {
+        private_bytes: usage.ri_phys_footprint as usize,
+        working_set_bytes: usage.ri_resident_size as usize,
+        cpu_ms: ms(cpu.ru_utime) + ms(cpu.ru_stime),
+    })
 }
 
 fn percentile(sorted: &[u128], percent: usize) -> u128 {
@@ -326,11 +355,17 @@ fn benchmark(output: &Path, states: &[(&str, Mode)]) -> Result<(), Box<dyn std::
     let after_first_100 = resources()?;
     cycle();
     let after_second_100 = resources()?;
-    let gdi_stable = after_second_100.gdi <= after_first_100.gdi;
-    let user_stable = after_second_100.user <= after_first_100.user;
+    #[cfg(windows)]
+    let (gdi_stable, user_stable) = (
+        Some(after_second_100.gdi <= after_first_100.gdi),
+        Some(after_second_100.user <= after_first_100.user),
+    );
+    #[cfg(target_os = "macos")]
+    let (gdi_stable, user_stable): (Option<bool>, Option<bool>) = (None, None);
     let private_growth =
         after_second_100.private_bytes as i64 - after_first_100.private_bytes as i64;
-    let bounded_after_warmup = gdi_stable && user_stable && private_growth <= 1024 * 1024;
+    let bounded_after_warmup =
+        gdi_stable != Some(false) && user_stable != Some(false) && private_growth <= 1024 * 1024;
     let report = serde_json::json!({
         "status": if bounded_after_warmup { "measured" } else { "resource_growth_detected" },
         "path": "shared preview_frame: text cache + CPU raster + unmultiplied RGBA conversion",

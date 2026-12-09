@@ -3,10 +3,13 @@ use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
 };
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject,
     DrawTextW, GetMonitorInfoW, MonitorFromWindow, SelectObject, SetBkMode, SetTextColor,
@@ -14,11 +17,15 @@ use windows::Win32::Graphics::Gdi::{
     DT_CALCRECT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_WORDBREAK, HBITMAP, HDC, HFONT,
     HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, TRANSPARENT,
 };
+#[cfg(windows)]
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+#[cfg(windows)]
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, LoadIconW,
@@ -30,9 +37,30 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
+#[cfg(target_os = "macos")]
+#[path = "overlay_text_macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{
+    high_contrast_enabled, render_text, render_text_wrapped, system_motion_enabled, system_palette,
+    uses_light_theme as windows_uses_light_theme,
+};
+
+/// Win32 の RECT と同じ形。画面の作業領域の大きさを描画へ渡すのに使う
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, Default)]
+struct RECT {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[cfg(windows)]
 pub const WM_TRAY: u32 = WM_APP + 1;
 /// キーフックが録音の開始などを通知するときに送るメッセージ。待機中の
 /// メッセージ待ちを起こすためのもの
+#[cfg(windows)]
 pub const WM_WAKE: u32 = WM_APP + 2;
 pub const CMD_EXIT: usize = 1001;
 pub const CMD_SETTINGS: usize = 1002;
@@ -196,6 +224,7 @@ fn lock() -> std::sync::MutexGuard<'static, Overlay> {
     store().lock().unwrap_or_else(|p| p.into_inner())
 }
 
+#[cfg(windows)]
 pub fn hwnd() -> HWND {
     HWND(lock().hwnd as *mut std::ffi::c_void)
 }
@@ -205,6 +234,7 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 /// GUI-subsystem binaries have no visible stderr; surface fatal errors to the user.
+#[cfg(windows)]
 pub fn show_error(message: &str) {
     let text = wide(message);
     unsafe {
@@ -217,6 +247,7 @@ pub fn show_error(message: &str) {
     }
 }
 
+#[cfg(windows)]
 pub fn create() -> Result<HWND, String> {
     unsafe {
         let taskbar_created = *TASKBAR_CREATED
@@ -394,6 +425,7 @@ pub fn set_tray_mode(mode: Option<&Mode>) {
     }
 }
 
+#[cfg(windows)]
 fn tray_appearance() -> (bool, i32) {
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
@@ -445,6 +477,7 @@ fn ico_frame(bytes: &[u8], desired: i32) -> Option<&[u8]> {
     selected.map(|(_, image)| image)
 }
 
+#[cfg(windows)]
 unsafe fn update_tray(
     window: HWND,
     readd: bool,
@@ -518,10 +551,12 @@ unsafe fn update_tray(
     Ok(())
 }
 
+#[cfg(windows)]
 unsafe fn add_tray(window: HWND) -> Result<(), String> {
     update_tray(window, true, true).map_err(|error| error.message)
 }
 
+#[cfg(windows)]
 pub fn remove_tray() {
     use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
     unsafe {
@@ -543,6 +578,7 @@ pub fn remove_tray() {
 }
 
 /// 表示内容を切り替える。非表示からの表示では、いま使っているアプリのある画面の上端に出す
+#[cfg(windows)]
 pub fn show(mode: Mode) {
     set_tray_mode(Some(&mode));
     let mut o = lock();
@@ -605,6 +641,7 @@ fn motion_allowed(preference: FeedbackMotion, system_enabled: bool) -> bool {
     preference != FeedbackMotion::Reduced && system_enabled
 }
 
+#[cfg(windows)]
 fn system_motion_enabled() -> bool {
     use windows::Win32::Foundation::BOOL;
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -668,6 +705,7 @@ pub fn caption_for_test() -> Option<(String, String)> {
 
 /// 入力先のキャレットの画面座標(キャレット行の下端)。取れないときは None で、
 /// 帯は画面の上端に出す。キー操作もクリップボードも使わない
+#[cfg(windows)]
 unsafe fn caret_screen_position() -> Option<POINT> {
     let foreground = GetForegroundWindow();
     let thread = GetWindowThreadProcessId(foreground, None);
@@ -787,6 +825,7 @@ fn recording_second(mode: Option<&Mode>) -> Option<u64> {
 }
 
 /// メインループから毎回呼ぶ。アニメーション中だけ描き直す
+#[cfg(windows)]
 pub fn tick() {
     let environment_changed = ENVIRONMENT_CHANGED.swap(false, Ordering::AcqRel);
     let window = hwnd();
@@ -908,6 +947,7 @@ fn level_from_rms(rms: f32) -> f32 {
     ((db + 50.0) / 40.0).clamp(0.0, 1.0)
 }
 
+#[cfg(windows)]
 unsafe fn anchor_monitor() -> (RECT, f32) {
     let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
     let mut info = MONITORINFO {
@@ -1003,6 +1043,7 @@ pub fn preview_environment(theme: &str, motion: FeedbackMotion) -> PreviewEnviro
     environment_for(palette, animate)
 }
 
+#[cfg(windows)]
 fn high_contrast_enabled() -> bool {
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -1023,6 +1064,7 @@ fn high_contrast_enabled() -> bool {
     ok.is_ok() && value.dwFlags.contains(HCF_HIGHCONTRASTON)
 }
 
+#[cfg(windows)]
 fn system_palette() -> Palette {
     use windows::Win32::Graphics::Gdi::{GetSysColor, COLOR_WINDOW, COLOR_WINDOWTEXT};
     let rgb = |value: u32| Rgb(value as u8, (value >> 8) as u8, (value >> 16) as u8);
@@ -1041,10 +1083,12 @@ fn system_palette() -> Palette {
     }
 }
 
+#[cfg(windows)]
 fn windows_uses_light_theme() -> bool {
     windows_light_theme_value(windows::core::w!("AppsUseLightTheme"))
 }
 
+#[cfg(windows)]
 fn windows_light_theme_value(name: PCWSTR) -> bool {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     let mut value: u32 = 1;
@@ -1317,6 +1361,7 @@ unsafe fn cached_text(text: &str, font_px: i32, bold: bool, max_w: i32) -> Arc<T
 }
 
 /// 折り返して描いた文字。長い文章は下から max_lines 行だけを残す(古い行は上へ送る)
+#[cfg(windows)]
 unsafe fn render_text_wrapped(
     text: &str,
     px_height: i32,
@@ -1435,6 +1480,7 @@ unsafe fn caption_masks(confirmed: &str, partial: &str, font_px: i32, max_w: i32
 }
 
 /// GDI で白黒の文字を描き、その濃さを塗りの割合として取り出す。GDI は 32bit 画像のアルファを壊すため別に描く
+#[cfg(windows)]
 unsafe fn render_text(text: &str, px_height: i32, bold: bool, max_w: i32) -> TextMask {
     if text.is_empty() {
         return TextMask {
@@ -1591,6 +1637,7 @@ struct RenderedFrame {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(windows)]
 unsafe fn present(
     window: HWND,
     mode: &Mode,
@@ -2012,6 +2059,7 @@ fn clamp_to_work_area(x: i32, y: i32, w: i32, h: i32, work: RECT) -> (i32, i32) 
     )
 }
 
+#[cfg(windows)]
 struct BlitSurface {
     dc: HDC,
     bitmap: HBITMAP,
@@ -2021,6 +2069,7 @@ struct BlitSurface {
     h: i32,
 }
 
+#[cfg(windows)]
 impl BlitSurface {
     unsafe fn new(w: i32, h: i32) -> Option<Self> {
         let dc = CreateCompatibleDC(None);
@@ -2060,6 +2109,7 @@ impl BlitSurface {
     }
 }
 
+#[cfg(windows)]
 impl Drop for BlitSurface {
     fn drop(&mut self) {
         unsafe {
@@ -2070,11 +2120,13 @@ impl Drop for BlitSurface {
     }
 }
 
+#[cfg(windows)]
 thread_local! {
     // GDI resources remain on the presenting thread and are released on resize or exit.
     static BLIT_SURFACE: RefCell<Option<BlitSurface>> = const { RefCell::new(None) };
 }
 
+#[cfg(windows)]
 unsafe fn blit(window: HWND, c: &Canvas, x: i32, y: i32, alpha: u8) {
     BLIT_SURFACE.with(|slot| {
         let mut slot = slot.borrow_mut();
@@ -2124,6 +2176,7 @@ unsafe fn blit(window: HWND, c: &Canvas, x: i32, y: i32, alpha: u8) {
     });
 }
 
+#[cfg(windows)]
 unsafe fn show_exit_menu(window: HWND) {
     let menu = match CreatePopupMenu() {
         Ok(m) => m,
@@ -2175,6 +2228,7 @@ unsafe fn show_exit_menu(window: HWND) {
     }
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn wnd_proc(
     window: HWND,
     msg: u32,
@@ -2227,11 +2281,13 @@ unsafe extern "system" fn wnd_proc(
 }
 
 #[cfg(test)]
+#[cfg(windows)]
 pub(crate) struct TestOwner {
     previous: isize,
 }
 
 #[cfg(test)]
+#[cfg(windows)]
 pub(crate) fn test_owner(window: HWND) -> TestOwner {
     let mut state = lock();
     let previous = state.hwnd;
@@ -2240,6 +2296,7 @@ pub(crate) fn test_owner(window: HWND) -> TestOwner {
 }
 
 #[cfg(test)]
+#[cfg(windows)]
 impl Drop for TestOwner {
     fn drop(&mut self) {
         hide();
@@ -2251,6 +2308,7 @@ impl Drop for TestOwner {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn close_request_preserves_the_hidden_clipboard_owner_until_shutdown() {
         let _exit_guard = EXIT_TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
@@ -2416,6 +2474,7 @@ mod tests {
         assert!(TEXT_MASKS.lock().unwrap_or_else(|p| p.into_inner()).len() <= 8);
     }
 
+    #[cfg(windows)]
     #[test]
     fn taskbar_created_message_registration_is_stable() {
         let first = unsafe { RegisterWindowMessageW(windows::core::w!("TaskbarCreated")) };

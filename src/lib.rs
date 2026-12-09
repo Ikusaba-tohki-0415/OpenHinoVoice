@@ -29,7 +29,6 @@ pub mod hook;
 pub mod lexicon;
 #[cfg(target_os = "macos")]
 mod lock_macos;
-#[cfg(windows)]
 pub mod overlay;
 #[cfg_attr(target_os = "macos", path = "paste_macos.rs")]
 pub mod paste;
