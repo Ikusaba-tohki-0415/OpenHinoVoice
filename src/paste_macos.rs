@@ -112,33 +112,13 @@ impl PasteProvider {
 
 struct ClipboardSnapshot {
     change_count: isize,
-    items: Vec<Vec<(Retained<NSPasteboardType>, Retained<NSData>)>>,
+    items: SnapshotItems,
 }
 
 impl ClipboardSnapshot {
     fn capture(pasteboard: &NSPasteboard) -> Result<Self, String> {
         let change_count = pasteboard.changeCount();
-        let mut items = Vec::new();
-        let mut used_bytes = 0usize;
-        let mut formats = 0usize;
-        for item in pasteboard.pasteboardItems().unwrap_or_default().iter() {
-            let mut entries = Vec::new();
-            for data_type in item.types().iter() {
-                if formats == SNAPSHOT_MAX_FORMATS {
-                    return Err("元のクリップボードの形式が256件を超えています".into());
-                }
-                let data = item.dataForType(&data_type).ok_or_else(|| {
-                    format!("元のクリップボード形式 {data_type} を読み取れません")
-                })?;
-                used_bytes = used_bytes.saturating_add(data.len());
-                if used_bytes > SNAPSHOT_MAX_BYTES {
-                    return Err("元のクリップボードを保持できません（64 MiBを超過）".into());
-                }
-                formats += 1;
-                entries.push((data_type, data));
-            }
-            items.push(entries);
-        }
+        let items = copy_items(pasteboard.pasteboardItems().as_deref())?;
         if pasteboard.changeCount() != change_count {
             return Err("元のクリップボードを読み取る間に内容が変わりました".into());
         }
@@ -171,6 +151,35 @@ impl ClipboardSnapshot {
             Ok(())
         }
     }
+}
+
+type SnapshotItems = Vec<Vec<(Retained<NSPasteboardType>, Retained<NSData>)>>;
+
+/// pasteboardItems が nil なのは取得の失敗（AppKit の文書）。空の一覧だけを空のクリップボードとみなす
+fn copy_items(items: Option<&NSArray<NSPasteboardItem>>) -> Result<SnapshotItems, String> {
+    let source = items.ok_or("元のクリップボードの形式一覧を取得できません")?;
+    let mut items = Vec::new();
+    let mut used_bytes = 0usize;
+    let mut formats = 0usize;
+    for item in source.iter() {
+        let mut entries = Vec::new();
+        for data_type in item.types().iter() {
+            if formats == SNAPSHOT_MAX_FORMATS {
+                return Err("元のクリップボードの形式が256件を超えています".into());
+            }
+            let data = item
+                .dataForType(&data_type)
+                .ok_or_else(|| format!("元のクリップボード形式 {data_type} を読み取れません"))?;
+            used_bytes = used_bytes.saturating_add(data.len());
+            if used_bytes > SNAPSHOT_MAX_BYTES {
+                return Err("元のクリップボードを保持できません（64 MiBを超過）".into());
+            }
+            formats += 1;
+            entries.push((data_type, data));
+        }
+        items.push(entries);
+    }
+    Ok(items)
 }
 
 fn writing_array(
@@ -742,6 +751,13 @@ mod tests {
         .unwrap();
         published.previous.unwrap().restore(pasteboard).unwrap();
         assert!(types_and_bytes(pasteboard).is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_item_list_is_an_error_but_an_empty_one_is_empty() {
+        assert!(copy_items(None).is_err());
+        let empty = NSArray::<NSPasteboardItem>::new();
+        assert_eq!(copy_items(Some(&empty)).unwrap().len(), 0);
     }
 
     #[test]
