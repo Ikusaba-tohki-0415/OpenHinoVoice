@@ -79,6 +79,7 @@ ADR 0002 が書いていた「約 6 千行」は、Win32 を直接呼ばない�
 1. `Cargo.toml`、`build.rs`、`lib.rs` で Windows の依存を分け、A のファイルだけで `cargo test` を通す。（済）
 2. `chatgpt.rs`、`history.rs`、`asr.rs` に切り替えを入れ、キーチェーンでの保管を作る。（済。`config.rs` の置き場所も含む）
 3. `hook_macos.rs`（Fn と Enter、Esc）と `paste_macos.rs` を作り、`make e2e` の土台にする。
+   既知のリスク: `org.nspasteboard.TransientType` を無視して先に中身を読むクリップボード履歴アプリがあると、読み取りの知らせが早く届いて元のクリップボードへ早く戻るため、入力先が古い内容を貼ることがある。
 4. `app.rs` の待ちループと `overlay.rs` の窓を差し替え、**HUD** を出す。
 5. `make app` で署名し、**利用機**で権限を出して基本経路を通す。
 6. 設定画面の AI の部分を動かし、ChatGPT でサインインする。ここで最初の区切り。

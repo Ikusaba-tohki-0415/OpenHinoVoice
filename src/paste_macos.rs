@@ -84,12 +84,21 @@ define_class!(
             item: &NSPasteboardItem,
             data_type: &NSPasteboardType,
         ) {
-            item.setString_forType(&self.ivars().text, data_type);
-            self.ivars().read.store(true, Ordering::Release);
-            crate::hook::wake_resident();
+            let written = item.setString_forType(&self.ivars().text, data_type);
+            if note_provided(written, &self.ivars().read) {
+                crate::hook::wake_resident();
+            }
         }
     }
 );
+
+/// 文字列を渡せたときだけ、読まれたことにする
+fn note_provided(written: bool, read: &AtomicBool) -> bool {
+    if written {
+        read.store(true, Ordering::Release);
+    }
+    written
+}
 
 impl PasteProvider {
     fn new(text: &str, read: Arc<AtomicBool>) -> Retained<Self> {
@@ -733,6 +742,15 @@ mod tests {
         .unwrap();
         published.previous.unwrap().restore(pasteboard).unwrap();
         assert!(types_and_bytes(pasteboard).is_empty());
+    }
+
+    #[test]
+    fn only_a_successful_provide_counts_as_read() {
+        let read = AtomicBool::new(false);
+        assert!(!note_provided(false, &read));
+        assert!(!read.load(Ordering::Acquire));
+        assert!(note_provided(true, &read));
+        assert!(read.load(Ordering::Acquire));
     }
 
     #[test]
