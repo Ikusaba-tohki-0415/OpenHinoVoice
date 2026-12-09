@@ -31,7 +31,7 @@ pub mod lexicon;
 mod lock_macos;
 #[cfg(windows)]
 pub mod overlay;
-#[cfg(windows)]
+#[cfg_attr(target_os = "macos", path = "paste_macos.rs")]
 pub mod paste;
 pub(crate) mod provider;
 pub(crate) mod recovery;
@@ -46,6 +46,8 @@ pub(crate) mod state;
 #[cfg(windows)]
 pub mod uia;
 pub(crate) mod usage;
+#[cfg(target_os = "macos")]
+pub mod window_macos;
 
 #[cfg(windows)]
 pub(crate) mod preview_ipc;
