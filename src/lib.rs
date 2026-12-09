@@ -24,6 +24,8 @@ pub(crate) mod history;
 mod history_macos;
 #[cfg(windows)]
 pub(crate) mod hook;
+#[cfg(target_os = "macos")]
+pub mod hook;
 pub mod lexicon;
 #[cfg(target_os = "macos")]
 mod lock_macos;

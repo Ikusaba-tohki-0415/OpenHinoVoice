@@ -1,17 +1,29 @@
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use crate::config::{Hotkey, MOD_ALT, MOD_CTRL, MOD_SHIFT, MOD_WIN};
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, AtomicU8, Ordering};
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use std::sync::mpsc::{channel, Sender};
+#[cfg_attr(target_os = "macos", allow(unused_imports))]
 use std::sync::{Mutex, OnceLock};
+#[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
     VIRTUAL_KEY,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW,
     SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE,
     WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
+#[cfg(target_os = "macos")]
+#[path = "hook_macos.rs"]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{install, uninstall, wake_resident};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEvent {
@@ -26,12 +38,14 @@ pub const MIRROR_RECOGNIZING: u8 = 2;
 pub const MIRROR_FORMATTING: u8 = 3;
 
 static SENDER: OnceLock<Sender<KeyEvent>> = OnceLock::new();
+#[cfg(windows)]
 static RESIDENT_WINDOW: AtomicIsize = AtomicIsize::new(0);
 static MIRROR: AtomicU8 = AtomicU8::new(MIRROR_IDLE);
 static PENDING_KEYS: AtomicU32 = AtomicU32::new(0);
 // 主キーと修飾キーは一つの値にして、設定更新の途中の組合せを読まない。
 static HOTKEY: AtomicU32 = AtomicU32::new(0x77);
 // 押下を横取りした主キーは、離したときも横取りしてアプリに片側だけ届かないようにする
+#[cfg(windows)]
 static CAPTURED_HOTKEYS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 // A held Enter produces repeated WM_KEYDOWN messages. Only its first physical
 // press may advance Recording -> Recognizing or request raw text.
@@ -39,10 +53,12 @@ static ENTER_HELD: AtomicBool = AtomicBool::new(false);
 static ENTER_CAPTURED: AtomicBool = AtomicBool::new(false);
 static ESC_HELD: AtomicBool = AtomicBool::new(false);
 static ESC_CAPTURED: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 static PUMP: Mutex<Option<(u32, std::thread::JoinHandle<()>)>> = Mutex::new(None);
 
 /// キーの通知を待ちループに知らせる。待機中はスリープでなくメッセージ待ちで
 /// 起きるため、通知にはウィンドウメッセージを使う
+#[cfg(windows)]
 pub fn wake_resident() {
     use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
     let hwnd = windows::Win32::Foundation::HWND(
@@ -97,6 +113,7 @@ pub fn set_hotkey(hotkey: Hotkey) {
     HOTKEY.store(hotkey.vk | (u32::from(hotkey.mods) << 16), Ordering::SeqCst);
 }
 
+#[cfg(windows)]
 pub fn install(sender: Sender<KeyEvent>, hotkey: Hotkey) -> Result<(), String> {
     SENDER
         .set(sender)
@@ -133,6 +150,7 @@ pub fn install(sender: Sender<KeyEvent>, hotkey: Hotkey) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
 pub fn uninstall() {
     if let Some((id, thread)) = PUMP.lock().unwrap_or_else(|p| p.into_inner()).take() {
         let sent = unsafe { PostThreadMessageW(id, WM_QUIT, WPARAM(0), LPARAM(0)) };
@@ -142,6 +160,7 @@ pub fn uninstall() {
     }
 }
 
+#[cfg(windows)]
 unsafe fn current_mods() -> u8 {
     let down = |vk: i32| GetAsyncKeyState(vk) as u16 & 0x8000 != 0;
     let mut mods = 0;
@@ -161,6 +180,7 @@ unsafe fn current_mods() -> u8 {
 }
 
 /// Alt や Win を単独で離したとみなされるとメニューバーやスタートメニューが開くので、割り当てのないキーを挟んで打ち消す
+#[cfg(windows)]
 unsafe fn send_mask_key() {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -176,6 +196,7 @@ unsafe fn send_mask_key() {
     SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
 }
 
+#[cfg(windows)]
 unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code != HC_ACTION as i32 {
         return CallNextHookEx(None, code, wparam, lparam);
