@@ -17,8 +17,8 @@ use objc2_app_kit::{
 use objc2_core_foundation::{CFData, CFRetained, CFString, CFType};
 use objc2_core_graphics::{
     kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerPID, CGEvent, CGEventFlags, CGEventSource,
-    CGEventSourceStateID, CGEventTapLocation, CGPreflightPostEventAccess,
-    CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGEventSourceStateID, CGPreflightPostEventAccess, CGWindowListCopyWindowInfo,
+    CGWindowListOption,
 };
 use objc2_foundation::{
     NSArray, NSData, NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSString,
@@ -431,7 +431,7 @@ fn keycode_for(target: char, translate: impl Fn(u16) -> Option<char>) -> Option<
     (0..128).find(|&keycode| translate(keycode) == Some(target))
 }
 
-fn send_paste_command() -> Result<(), String> {
+fn send_paste_command(target: PasteTarget) -> Result<(), String> {
     // 権限がないと CGEventPost は何も言わずに捨てるため、送る前に確かめる
     if !CGPreflightPostEventAccess() {
         return Err("キー入力を送る権限がありません。システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」で許可してください。復旧テキストを保持します".into());
@@ -447,8 +447,20 @@ fn send_paste_command() -> Result<(), String> {
         })
         .collect::<Option<Vec<_>>>()
         .ok_or("Cmd+V のキー入力を作れません。復旧テキストを保持します")?;
-    for event in &events {
-        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(event));
+    post_to_target(&events, target.process_id, |pid, event| {
+        CGEvent::post_to_pid(pid, Some(event))
+    })
+}
+
+/// 入力先のプロセスにだけ送る。確かめた後に別のアプリが前面になっても、そのアプリには届かない
+fn post_to_target<E>(
+    events: &[E],
+    process_id: u32,
+    mut post: impl FnMut(libc::pid_t, &E),
+) -> Result<(), String> {
+    let pid = libc::pid_t::try_from(process_id).map_err(|_| "入力先のアプリを識別できません")?;
+    for event in events {
+        post(pid, event);
     }
     Ok(())
 }
@@ -584,7 +596,7 @@ impl PasteTransaction {
             if !transaction.still_ours(&pasteboard) {
                 return Err("貼り付け前にクリップボードが別のアプリで変更されました".into());
             }
-            send_paste_command()
+            send_paste_command(target)
         });
         match delivered {
             Ok(()) => {
@@ -928,6 +940,22 @@ mod tests {
                 (KEYCODE_COMMAND, false, CGEventFlags(0)),
             ]
         );
+    }
+
+    #[test]
+    fn the_shortcut_goes_only_to_the_target_process() {
+        let mut posted = Vec::new();
+        post_to_target(&["cmd", "v", "v", "cmd"], 4321, |pid, event| {
+            posted.push((pid, *event))
+        })
+        .unwrap();
+        assert_eq!(
+            posted,
+            [(4321, "cmd"), (4321, "v"), (4321, "v"), (4321, "cmd")]
+        );
+        let mut posted = 0;
+        assert!(post_to_target(&["cmd"], u32::MAX, |_, _| posted += 1).is_err());
+        assert_eq!(posted, 0, "宛先を決められなければ何も送らない");
     }
 
     #[test]
