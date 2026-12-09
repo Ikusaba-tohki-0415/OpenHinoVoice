@@ -37,3 +37,8 @@ e2e: $(PIPELINE_WAV)
 .PHONY: app
 app:
 	CARGO="$(CARGO)" scripts/mac/make-app.sh
+
+# 動かす前提を確かめる。どちらの Mac かを ROLE=build（ビルド機）か ROLE=use（利用機）で渡す
+.PHONY: doctor
+doctor:
+	@scripts/mac/doctor.sh $(ROLE)
