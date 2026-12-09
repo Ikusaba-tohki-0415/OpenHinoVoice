@@ -3,6 +3,7 @@
 //! 読み取ったことは、文字列を遅延提供（NSPasteboardItemDataProvider）にしておき、その呼び出しで知る。
 //! 型の一覧だけを見る読み手では呼ばれず、2 回目以降の読み取りは pasteboard 側の写しで済むため、
 //! 呼び出しは「最初に中身を読んだ」ことを表す。
+//! macOS のクリップボードには排他がないため、変更回数の確認から clearContents までのごく短い隙は残る。
 
 use crate::lock_macos::FileLock;
 use crate::window_macos::WindowHandle;
@@ -128,7 +129,17 @@ impl ClipboardSnapshot {
         })
     }
 
-    fn restore(self, pasteboard: &NSPasteboard) -> Result<(), String> {
+    /// 書き込む直前に変更回数がまだ `ours` のときだけ戻し、そうでなければ新しい内容を残す
+    fn restore(self, pasteboard: &NSPasteboard, ours: isize) -> Result<(), String> {
+        self.restore_with(pasteboard, ours, |_| {})
+    }
+
+    fn restore_with(
+        self,
+        pasteboard: &NSPasteboard,
+        ours: isize,
+        before_clear: impl FnOnce(&NSPasteboard),
+    ) -> Result<(), String> {
         let mut failed = false;
         let items: Vec<Retained<NSPasteboardItem>> = self
             .items
@@ -141,6 +152,10 @@ impl ClipboardSnapshot {
                 item
             })
             .collect();
+        before_clear(pasteboard);
+        if pasteboard.changeCount() != ours {
+            return Ok(());
+        }
         pasteboard.clearContents();
         if !items.is_empty() && !pasteboard.writeObjects(&writing_array(&items)) {
             failed = true;
@@ -208,6 +223,7 @@ pub fn copy_text_to_clipboard(text: &str, _owner: WindowHandle) -> Result<(), St
 }
 
 /// 元の内容を写し取ってから、読まれたときに知らせる形で文字列を置く。
+/// 写した後に他のアプリがコピーしていたら、その内容を消さずに中止する。
 /// 空にした後に失敗しても、写しと自分の変更回数は `published` に残し、元に戻せるようにする
 fn publish(
     pasteboard: &NSPasteboard,
@@ -215,7 +231,19 @@ fn publish(
     read: Arc<AtomicBool>,
     published: &mut Published,
 ) -> Result<(), String> {
-    published.previous = Some(ClipboardSnapshot::capture(pasteboard)?);
+    publish_with(pasteboard, text, read, published, |_| {})
+}
+
+fn publish_with(
+    pasteboard: &NSPasteboard,
+    text: &str,
+    read: Arc<AtomicBool>,
+    published: &mut Published,
+    before_clear: impl FnOnce(&NSPasteboard),
+) -> Result<(), String> {
+    let previous = ClipboardSnapshot::capture(pasteboard)?;
+    let before = previous.change_count;
+    published.previous = Some(previous);
     let provider = PasteProvider::new(text, read);
     let item = NSPasteboardItem::new();
     let string_type = unsafe { NSPasteboardTypeString };
@@ -225,6 +253,10 @@ fn publish(
     ) || !item.setData_forType(&NSData::new(), &NSString::from_str(TRANSIENT_TYPE))
     {
         return Err("クリップボードへテキストを書き込めません".into());
+    }
+    before_clear(pasteboard);
+    if pasteboard.changeCount() != before {
+        return Err("クリップボードが他のアプリで更新されました".into());
     }
     let ours = pasteboard.clearContents();
     published.ours = Some(ours);
@@ -618,14 +650,15 @@ impl PasteTransaction {
     fn restore_inner(&mut self) -> Result<(), String> {
         let pasteboard = NSPasteboard::generalPasteboard();
         let result = match self.previous.take() {
-            Some(previous)
-                if self.ours.is_some_and(|ours| {
-                    should_restore(previous.change_count, ours, pasteboard.changeCount())
-                }) =>
-            {
-                previous.restore(&pasteboard)
-            }
-            _ => Ok(()),
+            Some(previous) => match self.ours {
+                Some(ours)
+                    if should_restore(previous.change_count, ours, pasteboard.changeCount()) =>
+                {
+                    previous.restore(&pasteboard, ours)
+                }
+                _ => Ok(()),
+            },
+            None => Ok(()),
         };
         self.provider = None;
         result
@@ -732,7 +765,7 @@ mod tests {
             "遅延提供は変更回数を進めない"
         );
 
-        previous.restore(pasteboard).unwrap();
+        previous.restore(pasteboard, ours).unwrap();
         assert_eq!(types_and_bytes(pasteboard), original);
     }
 
@@ -749,8 +782,73 @@ mod tests {
             &mut published,
         )
         .unwrap();
-        published.previous.unwrap().restore(pasteboard).unwrap();
+        let ours = published.ours.unwrap();
+        published
+            .previous
+            .unwrap()
+            .restore(pasteboard, ours)
+            .unwrap();
         assert!(types_and_bytes(pasteboard).is_empty());
+    }
+
+    fn copy_string(pasteboard: &NSPasteboard, text: &str) {
+        pasteboard.clearContents();
+        assert!(pasteboard
+            .setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString }));
+    }
+
+    fn string_on(pasteboard: &NSPasteboard) -> Option<String> {
+        pasteboard
+            .stringForType(unsafe { NSPasteboardTypeString })
+            .map(|s| s.to_string())
+    }
+
+    #[test]
+    fn a_copy_made_after_the_snapshot_aborts_the_paste_and_survives() {
+        let board = UniquePasteboard::new();
+        let pasteboard = &*board.0;
+        copy_string(pasteboard, "元の内容");
+        let mut published = Published::default();
+        let result = publish_with(
+            pasteboard,
+            "録音した文",
+            Arc::new(AtomicBool::new(false)),
+            &mut published,
+            |pasteboard| copy_string(pasteboard, "利用者の新しいコピー"),
+        );
+        assert!(result.is_err());
+        assert_eq!(published.ours, None, "中止したので戻す対象もない");
+        assert_eq!(
+            string_on(pasteboard).as_deref(),
+            Some("利用者の新しいコピー")
+        );
+    }
+
+    #[test]
+    fn a_copy_made_just_before_restoring_is_kept() {
+        let board = UniquePasteboard::new();
+        let pasteboard = &*board.0;
+        copy_string(pasteboard, "元の内容");
+        let mut published = Published::default();
+        publish(
+            pasteboard,
+            "録音した文",
+            Arc::new(AtomicBool::new(false)),
+            &mut published,
+        )
+        .unwrap();
+        let ours = published.ours.unwrap();
+        published
+            .previous
+            .unwrap()
+            .restore_with(pasteboard, ours, |pasteboard| {
+                copy_string(pasteboard, "利用者の新しいコピー")
+            })
+            .unwrap();
+        assert_eq!(
+            string_on(pasteboard).as_deref(),
+            Some("利用者の新しいコピー")
+        );
     }
 
     #[test]
