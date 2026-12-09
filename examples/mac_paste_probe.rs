@@ -1,6 +1,8 @@
 //! 入力先アプリへの貼り付け（src/paste_macos.rs）を、TextEdit の新しい標準テキスト書類で確かめる。
 //! `make e2e` から実行する。日本語の文を本物の PasteTransaction で貼り、書類の本文を AppleScript で読み戻して照合する。
 //! 先にクリップボードへ置いた印が貼り付け後に戻ることも確かめ、最後に利用者の元のクリップボードを戻す。
+//! 元のクリップボードを全部写せなければ、クリップボードに触る前にやめる。
+//! 最後に戻すのは、変更回数がこのプログラムの書いたときのままの場合だけにする。
 //!   cargo run --example mac_paste_probe
 
 #[cfg(target_os = "macos")]
@@ -28,6 +30,7 @@ mod probe {
     use objc2_foundation::{NSArray, NSData, NSString};
     use openhinovoice::paste::{self, PasteTransaction, RestoreProgress};
     use openhinovoice::window_macos::WindowHandle;
+    use std::cell::Cell;
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -38,24 +41,28 @@ mod probe {
 
     type Items = Vec<Vec<(Retained<NSString>, Retained<NSData>)>>;
 
-    fn save_clipboard(pasteboard: &NSPasteboard) -> Items {
-        pasteboard
+    fn save_clipboard(pasteboard: &NSPasteboard) -> Result<Items, String> {
+        let items = pasteboard
             .pasteboardItems()
-            .unwrap_or_default()
+            .ok_or("クリップボードの項目一覧を取得できません")?;
+        items
             .iter()
             .map(|item| {
                 item.types()
                     .iter()
-                    .filter_map(|data_type| {
-                        let data = item.dataForType(&data_type)?;
-                        Some((data_type, data))
+                    .map(|data_type| {
+                        let data = item
+                            .dataForType(&data_type)
+                            .ok_or_else(|| format!("形式 {data_type} を読み取れません"))?;
+                        Ok((data_type, data))
                     })
                     .collect()
             })
             .collect()
     }
 
-    fn write_clipboard(pasteboard: &NSPasteboard, items: &Items) {
+    /// 書いた後の変更回数を返す
+    fn write_clipboard(pasteboard: &NSPasteboard, items: &Items) -> isize {
         let items: Vec<Retained<NSPasteboardItem>> = items
             .iter()
             .map(|entries| {
@@ -74,6 +81,17 @@ mod probe {
         if !objects.is_empty() {
             pasteboard.writeObjects(&NSArray::from_slice(&objects));
         }
+        pasteboard.changeCount()
+    }
+
+    fn holds_marker(pasteboard: &NSPasteboard, marker: &str) -> bool {
+        let text = pasteboard
+            .stringForType(unsafe { NSPasteboardTypeString })
+            .map(|s| s.to_string());
+        let data = pasteboard
+            .dataForType(&NSString::from_str(MARKER_TYPE))
+            .map(|data| data.to_vec());
+        text.as_deref() == Some(marker) && data.as_deref() == Some(marker.as_bytes())
     }
 
     fn marker_items(marker: &str) -> Items {
@@ -129,6 +147,8 @@ mod probe {
         document: PathBuf,
         launched_textedit: bool,
         original: Items,
+        /// このプログラム（と、その中の貼り付け）が最後に書いたときの変更回数
+        last_written: Cell<isize>,
     }
 
     impl Session {
@@ -149,14 +169,22 @@ mod probe {
                 );
             }
             let _ = std::fs::remove_dir_all(&self.dir);
-            write_clipboard(pasteboard, &self.original);
+            if pasteboard.changeCount() == self.last_written.get() {
+                write_clipboard(pasteboard, &self.original);
+            } else {
+                eprintln!(
+                    "実行中にクリップボードが別にコピーされたため、元のクリップボードには戻さず、新しい内容を残します"
+                );
+            }
         }
     }
 
     fn paste_into_textedit(app: &NSApplication, session: &Session) -> Result<Duration, String> {
         let pasteboard = NSPasteboard::generalPasteboard();
         let marker = format!("OpenHinoVoice e2e marker {}", std::process::id());
-        write_clipboard(&pasteboard, &marker_items(&marker));
+        session
+            .last_written
+            .set(write_clipboard(&pasteboard, &marker_items(&marker)));
 
         let document = applescript_string(&session.document);
         osascript(
@@ -180,21 +208,26 @@ mod probe {
             ));
         }
         let started = Instant::now();
-        let mut transaction = PasteTransaction::begin(TEXT, target, WindowHandle, started)?;
-        if let Some(error) = transaction.delivery_error() {
-            return Err(format!("Cmd+V を送れませんでした: {error}"));
-        }
-        let finished = loop {
-            match transaction.poll_restore(Instant::now()) {
-                RestoreProgress::Finished(result) => break result,
-                RestoreProgress::Waiting(message) => println!("waiting: {message}"),
-                RestoreProgress::Pending => {}
+        let pasted = (|| {
+            let mut transaction = PasteTransaction::begin(TEXT, target, WindowHandle, started)?;
+            if let Some(error) = transaction.delivery_error() {
+                return Err(format!("Cmd+V を送れませんでした: {error}"));
             }
-            support::pump_until(app, transaction.deadline(), |event| event.is_some());
-        };
+            loop {
+                match transaction.poll_restore(Instant::now()) {
+                    RestoreProgress::Finished(result) => break result,
+                    RestoreProgress::Waiting(message) => println!("waiting: {message}"),
+                    RestoreProgress::Pending => {}
+                }
+                support::pump_until(app, transaction.deadline(), |event| event.is_some());
+            }
+        })();
         let elapsed = started.elapsed();
-        finished?;
-        drop(transaction);
+        // 貼り付けが印を戻した後なら、その変更も自分のものとして扱う
+        if holds_marker(&pasteboard, &marker) {
+            session.last_written.set(pasteboard.changeCount());
+        }
+        pasted?;
 
         let pasted = osascript(
             &format!(
@@ -205,15 +238,10 @@ mod probe {
         if pasted != TEXT {
             return Err(format!("書類の本文が違います: {pasted:?}（期待 {TEXT:?}）"));
         }
-        let restored = pasteboard
-            .stringForType(unsafe { NSPasteboardTypeString })
-            .map(|s| s.to_string());
-        let restored_marker = pasteboard
-            .dataForType(&NSString::from_str(MARKER_TYPE))
-            .map(|data| data.to_vec());
-        if restored.as_deref() != Some(marker.as_str())
-            || restored_marker.as_deref() != Some(marker.as_bytes())
-        {
+        if !holds_marker(&pasteboard, &marker) {
+            let restored = pasteboard
+                .stringForType(unsafe { NSPasteboardTypeString })
+                .map(|s| s.to_string());
             return Err(format!(
                 "貼り付け前のクリップボードに戻っていません: {restored:?}"
             ));
@@ -227,6 +255,13 @@ mod probe {
         let app = support::shared_app(mtm);
         support::require_event_permissions();
         support::refuse_unless_unlocked();
+        let pasteboard = NSPasteboard::generalPasteboard();
+        let original = save_clipboard(&pasteboard).unwrap_or_else(|e| {
+            fail(format!(
+                "元のクリップボードを全部は写せないため、触らずに終了します: {e}"
+            ))
+        });
+        let last_written = Cell::new(pasteboard.changeCount());
 
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -239,13 +274,13 @@ mod probe {
         // 貼り付けの排他ファイルは設定フォルダに置かれるため、利用者の設定フォルダに触れないよう HOME を差し替える
         std::env::set_var("HOME", dir.join("home"));
 
-        let pasteboard = NSPasteboard::generalPasteboard();
         let session = Session {
             home,
             dir,
             document,
             launched_textedit: textedit_pid().is_none(),
-            original: save_clipboard(&pasteboard),
+            original,
+            last_written,
         };
         let result = paste_into_textedit(&app, &session);
         session.cleanup(&pasteboard);
