@@ -5,6 +5,10 @@
 //!   cargo build --release --bin openhinovoice --example mac_settings_probe && target/release/examples/mac_settings_probe
 
 #[cfg(target_os = "macos")]
+#[path = "mac_probe_support/clipboard.rs"]
+#[allow(dead_code)]
+mod clipboard;
+#[cfg(target_os = "macos")]
 #[path = "mac_probe_support/mod.rs"]
 #[allow(dead_code)]
 mod support;
@@ -284,6 +288,7 @@ mod probe {
     }
 
     pub fn run() {
+        super::clipboard::recover_stale();
         let bin = std::env::current_exe()
             .ok()
             .and_then(|exe| Some(exe.parent()?.parent()?.join("openhinovoice")))

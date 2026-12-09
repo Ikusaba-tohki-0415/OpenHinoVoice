@@ -31,11 +31,13 @@ pub(crate) fn single_instance(settings_mode: bool) -> Option<FileLock> {
 }
 
 /// 待ちループを始める前に一度だけ呼ぶ。Dock に出さず、前面も奪わない常駐アプリにする。
-/// finishLaunching はアプリを前面にするので呼ばない
+/// finishLaunching を呼ばないと、アクセシビリティ API の問い合わせに答えず、VoiceOver などからメニューが見えない。
+/// Accessory にした後に呼ぶので、前面にはならない
 pub(crate) fn prepare() {
     if let Some(mtm) = MainThreadMarker::new() {
-        NSApplication::sharedApplication(mtm)
-            .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        app.finishLaunching();
     }
     // 本家は通知領域のメニューから終わる。Mac 版は常駐アイコンのメニューに加えて、Ctrl+C と kill でも同じ終わり方をする。
     // 終わり方が詰まったときのために、2 回目は待たずに終わる
