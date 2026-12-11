@@ -689,10 +689,18 @@ impl Drop for PasteTransaction {
 mod tests {
     use super::*;
 
-    struct UniquePasteboard(Retained<NSPasteboard>);
+    // NSPasteboard は、別の名前のものでも複数のスレッドから同時に触ると AppKit の中で落ちることがある
+    // （並列のテストで _updateTypeCacheIfNeeded が SIGSEGV になった）。触るテストを 1 つずつ流す
+    static PASTEBOARD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    // 破棄は releaseGlobally のあとでロックを放すよう、ロックを最後の欄に置く
+    struct UniquePasteboard(Retained<NSPasteboard>, std::sync::MutexGuard<'static, ()>);
     impl UniquePasteboard {
         fn new() -> Self {
-            Self(NSPasteboard::pasteboardWithUniqueName())
+            let guard = PASTEBOARD_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            Self(NSPasteboard::pasteboardWithUniqueName(), guard)
         }
     }
     impl Drop for UniquePasteboard {
