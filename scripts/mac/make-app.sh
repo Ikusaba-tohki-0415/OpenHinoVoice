@@ -8,7 +8,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 app="$root/target/OpenHinoVoice.app"
 
 # P2 の make doctor が mac に入ったら、この確認を doctor にも移す
-identity=$("$root/scripts/mac/create-signing-cert.sh" --check)
+# 長いビルドの前に、署名できることを確かめておく
+"$root/scripts/mac/create-signing-cert.sh" --check >/dev/null
 
 plutil -lint "$root/macos/Info.plist"
 
@@ -26,7 +27,7 @@ plutil -insert CFBundleShortVersionString -string "$version" "$bundle/Contents/I
 plutil -insert CFBundleVersion -string "$version" "$bundle/Contents/Info.plist"
 
 # Hardened Runtime は使わない（ADR 0004）。自己署名なのでタイムスタンプも付けない
-codesign --force --sign "$identity" --timestamp=none "$bundle"
+"$root/scripts/mac/create-signing-cert.sh" --sign "$bundle"
 codesign --verify --strict --verbose=2 "$bundle"
 requirement=$(codesign -d -r- "$bundle" 2>&1)
 if [[ $requirement != *'certificate leaf = H"'* ]]; then
