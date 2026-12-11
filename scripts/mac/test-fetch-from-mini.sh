@@ -63,14 +63,19 @@ int main(void) {
 EOF
 cc -O2 -DLOCK="\"$OHV_SINGLETON_LOCK\"" -o "$tmp/fake" "$tmp/fake.c"
 
-# make_bundle <置き場所> <署名の ID か -> <印>。印は Resources に入れるので、署名に含まれる
+# make_bundle <置き場所> <cert か -> <印>。cert ならビルド機の証明書、- なら ad hoc で署名する。
+# 印は Resources に入れるので、署名に含まれる
 make_bundle() {
 	local bundle=$1/OpenHinoVoice.app
 	mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 	cp "$root/macos/Info.plist" "$bundle/Contents/Info.plist"
 	cp "$tmp/fake" "$bundle/Contents/MacOS/openhinovoice"
 	echo "$3" >"$bundle/Contents/Resources/marker"
-	codesign --force --sign "$2" --timestamp=none "$bundle" 2>/dev/null
+	if [[ $2 == cert ]]; then
+		"$root/scripts/mac/create-signing-cert.sh" --sign "$bundle" 2>/dev/null
+	else
+		codesign --force --sign "$2" --timestamp=none "$bundle" 2>/dev/null
+	fi
 }
 
 # 配信中のディレクトリに、serve-app.sh を通さずに置く（serve-app.sh が断る、壊れたものを置くため）
@@ -187,8 +192,8 @@ else
 fi
 chmod 755 "$tmp/stuck"
 
-if identity=$(scripts/mac/create-signing-cert.sh --check 2>/dev/null); then
-	make_bundle "$tmp/signed" "$identity" signed
+if scripts/mac/create-signing-cert.sh --check >/dev/null 2>&1; then
+	make_bundle "$tmp/signed" cert signed
 	OHV_APP=$tmp/signed/OpenHinoVoice.app scripts/mac/serve-app.sh >/dev/null
 	states=()
 	for round in 1 2; do
