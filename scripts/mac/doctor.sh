@@ -92,6 +92,18 @@ check_typeless() {
 	fi
 }
 
+# 「🌐 キーを押して」が「何もしない」（0）でないと、Fn を押すたびに絵文字の窓や入力ソースの切り替えが出る
+check_fn_key() {
+	local usage
+	usage=$(defaults read com.apple.HIToolbox AppleFnUsageType 2>/dev/null || echo 未設定)
+	if [[ $usage == 0 ]]; then
+		ok "Fn キーの動作" "何もしない"
+	else
+		ng "Fn キーの動作" "「🌐 キーを押して」が何もしないになっていない（${usage}）" \
+			"defaults write com.apple.HIToolbox AppleFnUsageType -int 0 を流す（システム設定 → キーボードで変えてもよい）"
+	fi
+}
+
 check_kyoko() {
 	local dir
 	dir=$(mktemp -d)
@@ -209,6 +221,7 @@ speech=$(find_speech)
 check_speech
 check_model
 check_typeless
+check_fn_key
 if [[ $role == build ]]; then
 	check_signing_cert
 	check_kyoko
