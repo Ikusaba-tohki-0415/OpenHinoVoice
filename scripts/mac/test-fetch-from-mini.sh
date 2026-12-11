@@ -21,7 +21,7 @@ holders() {
 
 cleanup() {
 	local pid
-	pid=$(cat "$OHV_SERVE_DIR/server.pid" 2>/dev/null) && kill "$pid" 2>/dev/null
+	"$root/scripts/mac/serve-app.sh" --stop
 	for pid in $(holders); do
 		kill "$pid" 2>/dev/null
 	done
@@ -128,8 +128,15 @@ wait_for lock_held || die "偽物のアプリが起動しません"
 
 # 配信を立てる。2 回目は同じサーバーを使い続ける
 make_bundle "$tmp/adhoc" - adhoc
-OHV_APP=$tmp/adhoc/OpenHinoVoice.app scripts/mac/serve-app.sh >"$tmp/serve-1.out"
+# 呼んだ側の環境変数を印にする。配信が呼んだ側の子孫や環境を引き継ぐと、呼んだ側が終わるときに一緒に止められる
+OHV_APP=$tmp/adhoc/OpenHinoVoice.app OHV_TEST_CALLER=$$ scripts/mac/serve-app.sh >"$tmp/serve-1.out"
 first_pid=$(cat "$OHV_SERVE_DIR/server.pid")
+if [[ $(ps -o ppid= -p "$first_pid" | tr -d ' ') == 1 ]] &&
+	! ps -E -ww -o command= -p "$first_pid" | grep -qF "OHV_TEST_CALLER=$$"; then
+	pass "serve-app: 配信は launchd が起こし、呼んだ側の環境を引き継がない"
+else
+	ng "serve-app: 配信が呼んだ側から切り離されていない"
+fi
 cp "$OHV_SERVE_DIR/address" "$OHV_MINI_ADDRESS_FILE"
 chmod 600 "$OHV_MINI_ADDRESS_FILE"
 OHV_APP=$tmp/adhoc/OpenHinoVoice.app scripts/mac/serve-app.sh >"$tmp/serve-2.out"
