@@ -33,3 +33,31 @@ e2e: $(PIPELINE_WAV)
 	@for probe in $(E2E_PROBES); do target/debug/examples/$$probe || exit $$?; done
 	@for probe in $(E2E_RELEASE_PROBES); do target/release/examples/$$probe || exit $$?; done
 	target/release/examples/$(E2E_CORE_PROBE) $(PIPELINE_WAV)
+
+# release ビルドを target/OpenHinoVoice.app に包み、ビルド機の自己署名の証明書で署名する（ADR 0004）。
+# 証明書がなければ、作り方を出して失敗する
+.PHONY: app
+app:
+	CARGO="$(CARGO)" scripts/mac/make-app.sh
+
+# 動かす前提を確かめる。どちらの Mac かを ROLE=build（ビルド機）か ROLE=use（利用機）で渡す
+.PHONY: doctor
+doctor:
+	@scripts/mac/doctor.sh $(ROLE)
+
+# make app が作った .app を zip にし、tailcat で利用機へ配信する（ビルド機）。初めてのときだけアドレスを出す
+.PHONY: serve-app
+serve-app:
+	scripts/mac/serve-app.sh
+
+# ビルド機が配信している .app を取り、確かめてから ~/Applications に入れ替えて起動し直す（利用機）
+.PHONY: fetch-from-mini
+fetch-from-mini:
+	scripts/mac/fetch-from-mini.sh
+
+# 一時ディレクトリに自分で配信し、壊れた zip や合わない署名を fetch-from-mini が拒み、古い .app が残ることを確かめる。
+# 署名の証明書が使えれば、入れ替えを 2 回流して同じ結果になることも確かめる。~/Applications には触らない
+.PHONY: test-fetch
+test-fetch:
+	$(CARGO) build --release --bin openhinovoice
+	scripts/mac/test-fetch-from-mini.sh
